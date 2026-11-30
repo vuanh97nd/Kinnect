@@ -363,7 +363,7 @@ final class FxEngine {
     caption.setColor(textColor);
     caption.setTextSize(c.getWidth() * textSize);
     caption.setTextAlign(Paint.Align.CENTER);
-    caption.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+    caption.setTypeface(ApprovedTypography.font(null, Typeface.BOLD));
     caption.setShadowLayer(c.getWidth() * .012f, 0, 2, 0xcc000000);
     String[] lines = text.split("\\n");
     for (int i = 0; i < Math.min(4, lines.length); i++) {

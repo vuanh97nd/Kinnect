@@ -6,6 +6,11 @@
 		"nodejs_compat"
 	],
 	"workers_dev": true,
+	"vars": {
+		"KINNECT_INTERNAL_TESTING": "1",
+		"KINNECT_DISABLE_2FA": "0",
+		"FCM_ENABLED": "true"
+	},
 	"durable_objects": {
 		"bindings": [
 			{
@@ -15,6 +20,10 @@
 			{
 				"name": "AUTH_LIMITS",
 				"class_name": "AuthLimits"
+			},
+			{
+				"name": "CALL_HUB",
+				"class_name": "CallHub"
 			}
 		]
 	},
@@ -30,8 +39,25 @@
 			"new_sqlite_classes": [
 				"AuthLimits"
 			]
+		},
+		{
+			"tag": "v3",
+			"new_sqlite_classes": [
+				"CallHub"
+			]
 		}
 	],
+	"r2_buckets": [
+		{
+			"binding": "MEDIA_BUCKET",
+			"bucket_name": "kinnect-chat-media"
+		}
+	],
+	"triggers": {
+		"crons": [
+			"0 3 * * *"
+		]
+	},
 	"d1_databases": [
 		{
 			"binding": "CHAT_DB",

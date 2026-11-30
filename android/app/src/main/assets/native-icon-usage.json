@@ -21,6 +21,46 @@
       "name": "trash_2"
     },
     {
+      "file": "GameActivity.java",
+      "line": 414,
+      "name": "arrow_left"
+    },
+    {
+      "file": "GameActivity.java",
+      "line": 432,
+      "name": "copy"
+    },
+    {
+      "file": "GameActivity.java",
+      "line": 444,
+      "name": "volume_2"
+    },
+    {
+      "file": "GameActivity.java",
+      "line": 454,
+      "name": "smile"
+    },
+    {
+      "file": "GameActivity.java",
+      "line": 458,
+      "name": "flag"
+    },
+    {
+      "file": "GameActivity.java",
+      "line": 565,
+      "name": "volume_2"
+    },
+    {
+      "file": "GameActivity.java",
+      "line": 565,
+      "name": "volume_x"
+    },
+    {
+      "file": "GameActivity.java",
+      "line": 4323,
+      "name": "user_plus"
+    },
+    {
       "file": "GameCommentOverlay.java",
       "line": 13,
       "name": "eye"
@@ -57,747 +97,762 @@
     },
     {
       "file": "IncomingCallActivity.java",
-      "line": 213,
+      "line": 234,
       "name": "message_circle"
     },
     {
       "file": "IncomingCallActivity.java",
-      "line": 221,
+      "line": 242,
       "name": "phone"
     },
     {
       "file": "IncomingCallActivity.java",
-      "line": 305,
+      "line": 326,
       "name": "message_circle"
     },
     {
       "file": "LiveActivity.java",
-      "line": 225,
+      "line": 240,
       "name": "back"
     },
     {
       "file": "LiveActivity.java",
-      "line": 242,
+      "line": 257,
       "name": "refresh_cw"
     },
     {
       "file": "LiveActivity.java",
-      "line": 272,
+      "line": 290,
       "name": "radio"
     },
     {
       "file": "LiveActivity.java",
-      "line": 333,
+      "line": 352,
       "name": "radio"
     },
     {
       "file": "LiveActivity.java",
-      "line": 350,
+      "line": 369,
       "name": "radio"
     },
     {
       "file": "LiveActivity.java",
-      "line": 388,
+      "line": 407,
       "name": "flip"
     },
     {
       "file": "LiveActivity.java",
-      "line": 389,
+      "line": 408,
       "name": "wand"
     },
     {
       "file": "LiveActivity.java",
-      "line": 391,
+      "line": 410,
       "name": "mic_off"
     },
     {
       "file": "LiveActivity.java",
-      "line": 392,
+      "line": 411,
       "name": "mic"
     },
     {
       "file": "LiveActivity.java",
-      "line": 401,
+      "line": 420,
       "name": "x"
     },
     {
       "file": "LiveActivity.java",
-      "line": 402,
+      "line": 421,
       "name": "gamepad"
     },
     {
       "file": "LiveActivity.java",
-      "line": 433,
+      "line": 452,
       "name": "gamepad"
     },
     {
       "file": "LiveActivity.java",
-      "line": 438,
+      "line": 457,
       "name": "gamepad"
     },
     {
       "file": "LiveActivity.java",
-      "line": 714,
+      "line": 731,
       "name": "eye"
     },
     {
       "file": "LiveActivity.java",
-      "line": 717,
+      "line": 734,
       "name": "crown"
     },
     {
       "file": "LiveActivity.java",
-      "line": 721,
+      "line": 738,
       "name": "sparkles"
     },
     {
       "file": "LiveActivity.java",
-      "line": 770,
+      "line": 788,
       "name": "mic_off"
     },
     {
       "file": "LiveSetupSheet.java",
-      "line": 140,
+      "line": 139,
       "name": "gamepad"
     },
     {
       "file": "LiveSetupSheet.java",
-      "line": 141,
+      "line": 140,
       "name": "chevron_right"
     },
     {
       "file": "LiveSetupSheet.java",
-      "line": 250,
+      "line": 261,
       "name": "close"
     },
     {
       "file": "MainActivity.java",
-      "line": 1147,
+      "line": 1280,
       "name": "settings"
     },
     {
       "file": "MainActivity.java",
-      "line": 1220,
+      "line": 1354,
       "name": "plus"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1636,
-      "name": "back"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1695,
-      "name": "chevron_right"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1772,
-      "name": "chevron_right"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1781,
-      "name": "shield_check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1784,
-      "name": "store"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1785,
-      "name": "wallet"
     },
     {
       "file": "MainActivity.java",
       "line": 1786,
-      "name": "bookmark"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1787,
-      "name": "settings"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1788,
-      "name": "shield_check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1789,
-      "name": "bell"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1790,
-      "name": "moon"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1791,
-      "name": "circle_help"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1792,
-      "name": "about_info"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1794,
-      "name": "key_round"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1795,
-      "name": "log_out"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 1985,
-      "name": "chevron_right"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2008,
-      "name": "key_round"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2009,
-      "name": "shield_check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2010,
-      "name": "mail"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2011,
-      "name": "monitor"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2012,
-      "name": "circle_help"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2467,
-      "name": "globe"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2501,
-      "name": "flag"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2502,
-      "name": "message_square"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2512,
-      "name": "shield_check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2514,
-      "name": "users_round"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2516,
-      "name": "shield_check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2518,
-      "name": "file_text"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2773,
-      "name": "arrow_left"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 2790,
-      "name": "globe"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3049,
-      "name": "eye"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3296,
-      "name": "search"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3311,
-      "name": "close"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3364,
-      "name": "sliders_horizontal"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3491,
-      "name": "users_round"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3575,
-      "name": "user_round"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3610,
-      "name": "map_pin"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3848,
-      "name": "map_pin"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3862,
-      "name": "message"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3864,
-      "name": "check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3872,
-      "name": "arrow_up_right"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 3956,
-      "name": "check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 4208,
-      "name": "close"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 4238,
-      "name": "globe"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 4243,
-      "name": "chevron_down"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 4381,
-      "name": "search"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 4407,
-      "name": "message_square"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 4426,
-      "name": "users_round"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 4553,
-      "name": "plus"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 4729,
-      "name": "pin"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 4760,
-      "name": "more"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 4914,
-      "name": "camera"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 4968,
-      "name": "ellipsis"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5083,
-      "name": "globe"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5307,
-      "name": "play"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5340,
-      "name": "lock_keyhole"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5347,
-      "name": "chevron_right"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5467,
-      "name": "trash"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5536,
-      "name": "camera"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5537,
-      "name": "image"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5539,
-      "name": "eye"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5544,
-      "name": "globe"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5545,
-      "name": "lock_keyhole"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5703,
-      "name": "chevron_down"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 5873,
-      "name": "check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6288,
-      "name": "rotate_ccw"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6298,
-      "name": "video"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6330,
-      "name": "radio"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6345,
-      "name": "video"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6405,
-      "name": "globe"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6409,
-      "name": "pencil"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6417,
-      "name": "message_square"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6437,
-      "name": "bell"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6438,
-      "name": "shield_check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6442,
-      "name": "image_lock"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6443,
-      "name": "user_block"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6444,
-      "name": "shield_check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6446,
-      "name": "location_off"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6457,
-      "name": "trash"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6495,
-      "name": "eye"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6874,
-      "name": "message_square"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6876,
-      "name": "check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6881,
-      "name": "x"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6887,
-      "name": "user_check"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 6893,
-      "name": "user_plus"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 7065,
-      "name": "clapperboard"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 7110,
-      "name": "eye"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 7241,
-      "name": "play"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 7617,
-      "name": "close"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 7676,
-      "name": "send"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 7818,
-      "name": "heart"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 9052,
-      "name": "bell"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 9057,
-      "name": "plus"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 9082,
-      "name": "forward"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 9091,
-      "name": "search"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 9135,
-      "name": "plus"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 9326,
-      "name": "log_in"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 9329,
-      "name": "x"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 9500,
-      "name": "arrow_left"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 9514,
-      "name": "globe"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 9837,
-      "name": "more"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 9870,
-      "name": "image"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 10338,
-      "name": "x"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 10422,
-      "name": "plus"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 10548,
-      "name": "close"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 10623,
-      "name": "more"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 10633,
-      "name": "eye"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 10707,
-      "name": "users_round"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 11566,
-      "name": "pencil"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 11573,
-      "name": "close"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 12353,
-      "name": "send"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 12558,
-      "name": "close"
-    },
-    {
-      "file": "MainActivity.java",
-      "line": 12645,
       "name": "back"
     },
     {
       "file": "MainActivity.java",
-      "line": 12686,
-      "name": "call"
+      "line": 1845,
+      "name": "chevron_right"
     },
     {
       "file": "MainActivity.java",
-      "line": 12690,
+      "line": 1926,
+      "name": "chevron_right"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1936,
+      "name": "shield_check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1939,
+      "name": "store"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1940,
+      "name": "wallet"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1941,
+      "name": "gamepad"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1942,
+      "name": "bookmark"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1943,
+      "name": "settings"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1944,
+      "name": "shield_check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1945,
+      "name": "bell"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1946,
+      "name": "moon"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1947,
+      "name": "circle_help"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1948,
+      "name": "about_info"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1950,
+      "name": "key_round"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 1951,
+      "name": "log_out"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 2086,
+      "name": "crown"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 2905,
+      "name": "chevron_right"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 2932,
+      "name": "key_round"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 2933,
+      "name": "shield_check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 2934,
+      "name": "mail"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 2935,
+      "name": "monitor"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 2936,
+      "name": "circle_help"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 3495,
+      "name": "globe"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 3533,
+      "name": "flag"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 3535,
+      "name": "message_square"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 3549,
+      "name": "shield_check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 3551,
+      "name": "users_round"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 3553,
+      "name": "shield_check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 3555,
+      "name": "file_text"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 3830,
+      "name": "arrow_left"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 3847,
+      "name": "globe"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 4114,
+      "name": "eye"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 4380,
+      "name": "search"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 4395,
+      "name": "close"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 4459,
+      "name": "sliders_horizontal"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 4588,
+      "name": "users_round"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 4672,
+      "name": "user_round"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 4707,
+      "name": "map_pin"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 4941,
+      "name": "map_pin"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 4955,
+      "name": "message"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 4957,
+      "name": "check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 4965,
+      "name": "arrow_up_right"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 5049,
+      "name": "check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 5306,
+      "name": "close"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 5336,
+      "name": "globe"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 5341,
+      "name": "chevron_down"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 5478,
+      "name": "search"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 5504,
+      "name": "message_square"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 5523,
+      "name": "users_round"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 5650,
+      "name": "plus"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 5826,
+      "name": "pin"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 5857,
+      "name": "more"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 5989,
+      "name": "camera"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6067,
+      "name": "ellipsis"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6183,
+      "name": "globe"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6413,
+      "name": "play"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6448,
+      "name": "lock_keyhole"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6455,
+      "name": "chevron_right"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6598,
+      "name": "trash"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6686,
+      "name": "camera"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6687,
+      "name": "image"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6689,
+      "name": "eye"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6694,
+      "name": "globe"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6695,
+      "name": "lock_keyhole"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 6853,
+      "name": "chevron_down"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7046,
+      "name": "check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7474,
+      "name": "rotate_ccw"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7484,
       "name": "video"
     },
     {
       "file": "MainActivity.java",
-      "line": 12696,
-      "name": "call"
+      "line": 7517,
+      "name": "radio"
     },
     {
       "file": "MainActivity.java",
-      "line": 12697,
+      "line": 7532,
       "name": "video"
     },
     {
       "file": "MainActivity.java",
-      "line": 12728,
-      "name": "attach"
+      "line": 7598,
+      "name": "globe"
     },
     {
       "file": "MainActivity.java",
-      "line": 12776,
+      "line": 7602,
+      "name": "pencil"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7610,
+      "name": "message_square"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7630,
+      "name": "bell"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7631,
+      "name": "shield_check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7635,
+      "name": "image_lock"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7636,
+      "name": "user_block"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7637,
+      "name": "shield_check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7639,
+      "name": "location_off"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7650,
+      "name": "trash"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 7708,
+      "name": "eye"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 8065,
+      "name": "message_square"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 8067,
+      "name": "check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 8072,
+      "name": "x"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 8078,
+      "name": "user_check"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 8084,
+      "name": "user_plus"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 8256,
+      "name": "clapperboard"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 8301,
+      "name": "eye"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 8433,
+      "name": "play"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 8829,
+      "name": "close"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 8894,
       "name": "send"
     },
     {
       "file": "MainActivity.java",
-      "line": 13094,
+      "line": 9046,
+      "name": "heart"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 10310,
+      "name": "bell"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 10315,
+      "name": "plus"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 10340,
+      "name": "forward"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 10349,
+      "name": "search"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 10368,
+      "name": "play"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 10391,
+      "name": "plus"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 10582,
+      "name": "log_in"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 10585,
+      "name": "x"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 10757,
+      "name": "arrow_left"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 10771,
+      "name": "globe"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 11098,
+      "name": "more"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 11131,
+      "name": "image"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 11603,
+      "name": "x"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 11687,
+      "name": "plus"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 11815,
+      "name": "close"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 11890,
+      "name": "more"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 11900,
+      "name": "eye"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 11974,
+      "name": "users_round"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 12837,
+      "name": "pencil"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 12844,
+      "name": "close"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 13626,
+      "name": "send"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 13831,
+      "name": "close"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 13918,
+      "name": "back"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 13959,
+      "name": "call"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 13963,
+      "name": "video"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 13969,
+      "name": "call"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 13970,
+      "name": "video"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 14002,
+      "name": "attach"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 14051,
+      "name": "send"
+    },
+    {
+      "file": "MainActivity.java",
+      "line": 14378,
       "name": "message_circle"
     },
     {
       "file": "MainActivity.java",
-      "line": 13170,
+      "line": 14454,
       "name": "attach"
     },
     {
       "file": "MainActivity.java",
-      "line": 13304,
+      "line": 14601,
       "name": "send"
     },
     {
       "file": "MainActivity.java",
-      "line": 13653,
+      "line": 14950,
       "name": "video"
     },
     {
       "file": "MainActivity.java",
-      "line": 13661,
+      "line": 14958,
       "name": "x"
     },
     {
@@ -826,58 +881,53 @@
       "name": "layer"
     },
     {
-      "file": "StoreActivity.java",
-      "line": 53,
-      "name": "ellipsis"
-    },
-    {
       "file": "StoreUi.java",
-      "line": 535,
+      "line": 483,
       "name": "close"
     },
     {
       "file": "StoreUi.java",
-      "line": 643,
+      "line": 578,
       "name": "ellipsis"
     },
     {
       "file": "StudioActivity.java",
-      "line": 286,
+      "line": 285,
       "name": "close"
     },
     {
       "file": "StudioActivity.java",
-      "line": 471,
+      "line": 470,
       "name": "image"
     },
     {
       "file": "StudioActivity.java",
-      "line": 487,
+      "line": 486,
       "name": "flip"
     },
     {
       "file": "StudioActivity.java",
-      "line": 2158,
+      "line": 2175,
       "name": "back"
     },
     {
       "file": "StudioActivity.java",
-      "line": 2617,
+      "line": 2634,
       "name": "back"
     },
     {
       "file": "StudioActivity.java",
-      "line": 2799,
+      "line": 2816,
       "name": "close"
     },
     {
       "file": "StudioActivity.java",
-      "line": 2825,
+      "line": 2842,
       "name": "search"
     },
     {
       "file": "StudioActivity.java",
-      "line": 3019,
+      "line": 3036,
       "name": "music"
     },
     {
@@ -887,12 +937,12 @@
     },
     {
       "file": "WalletActivity.java",
-      "line": 14,
+      "line": 276,
       "name": "info"
     },
     {
       "file": "WalletActivity.java",
-      "line": 14,
+      "line": 279,
       "name": "refresh_cw"
     }
   ],

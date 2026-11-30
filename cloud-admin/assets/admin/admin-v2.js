@@ -73,6 +73,7 @@
 
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.style.colorScheme = theme;
     // Đồng bộ màu thanh trình duyệt trên di động.
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', theme === 'dark' ? '#100e18' : '#5a2fc0');
@@ -91,6 +92,20 @@
   }
 
   applyTheme(preferredTheme());
+
+  try {
+    const mq = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+    if (mq && typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', (e) => {
+        let hasSaved = false;
+        try {
+          const saved = localStorage.getItem(THEME_KEY);
+          hasSaved = saved === 'light' || saved === 'dark';
+        } catch (err) { /* bỏ qua */ }
+        if (!hasSaved) applyTheme(e.matches ? 'dark' : 'light');
+      });
+    }
+  } catch (e) { /* bỏ qua */ }
 
   /* --------------------------------------------------------------------------
      2. LIÊN KẾT BỎ QUA ĐIỀU HƯỚNG
@@ -449,9 +464,32 @@
   function installDrawerA11y() {
     const menuBtn = $('mobile-menu-btn');
     const drawer = $('sidebar-drawer');
+    const syncDrawerInert = () => {
+      if (!drawer) return;
+      const hiddenOnMobile = isMobileLayout() && !document.body.classList.contains('mobile-nav-open');
+      drawer.inert = hiddenOnMobile;
+      if (hiddenOnMobile) drawer.setAttribute('aria-hidden', 'true');
+      else drawer.removeAttribute('aria-hidden');
+    };
     if (menuBtn && drawer) {
       menuBtn.setAttribute('aria-controls', 'sidebar-drawer');
       menuBtn.setAttribute('aria-expanded', 'false');
+    }
+    syncDrawerInert();
+
+    const totpBtn = $('toggle-totp-backup');
+    const totpInput = $('totp-code');
+    if (totpBtn && totpInput && !totpBtn.dataset.boundBackupToggle) {
+      totpBtn.dataset.boundBackupToggle = '1';
+      totpBtn.addEventListener('click', () => {
+        const useBackup = totpBtn.getAttribute('aria-pressed') !== 'true';
+        totpBtn.setAttribute('aria-pressed', String(useBackup));
+        totpBtn.textContent = useBackup ? 'Dùng mã 6 số' : 'Dùng mã dự phòng';
+        totpInput.setAttribute('inputmode', useBackup ? 'text' : 'numeric');
+        totpInput.setAttribute('autocomplete', useBackup ? 'off' : 'one-time-code');
+        totpInput.placeholder = useBackup ? 'Nhập mã dự phòng (vd: ABCD-1234)' : 'Nhập mã 6 số (vd: 123456)';
+        totpInput.focus();
+      });
     }
 
     const origOpen = window.openMobileNav;
@@ -460,6 +498,7 @@
     if (typeof origOpen === 'function') {
       window.openMobileNav = function () {
         origOpen.apply(window, arguments);
+        syncDrawerInert();
         if (menuBtn) menuBtn.setAttribute('aria-expanded', 'true');
         // Đưa focus vào mục điều hướng đầu tiên đang hiển thị.
         requestAnimationFrame(() => {
@@ -474,6 +513,7 @@
       window.closeMobileNav = function () {
         const wasOpen = document.body.classList.contains('mobile-nav-open');
         origClose.apply(window, arguments);
+        syncDrawerInert();
         if (menuBtn) menuBtn.setAttribute('aria-expanded', 'false');
         // Chỉ trả focus về nút Menu nếu focus đang nằm trong ngăn kéo,
         // tránh cướp focus khi người dùng vừa bấm một mục điều hướng.
@@ -523,6 +563,7 @@
       if (!isMobileLayout() && document.body.classList.contains('mobile-nav-open')) {
         if (typeof closeMobileNav === 'function') closeMobileNav();
       }
+      syncDrawerInert();
     });
   }
 
@@ -608,7 +649,14 @@
       for (const table of tables) {
         const parent = table.parentElement;
         if (!parent) continue;
-        if (parent.classList.contains('v2-table-wrap')) continue;
+        if (
+          parent.classList.contains('v2-table-wrap') ||
+          parent.classList.contains('table-wrap') ||
+          parent.classList.contains('ops-mon-scroll') ||
+          table.closest('.v2-table-wrap, .table-wrap, .ops-mon-scroll')
+        ) {
+          continue;
+        }
 
         const wrap = document.createElement('div');
         wrap.className = 'v2-table-wrap';

@@ -1,7 +1,5 @@
 package app.kinnect.live;
 
-
-
 import android.app.*;
 
 import android.content.*;
@@ -17,8 +15,6 @@ import android.widget.*;
 import org.json.*;
 
 import java.util.*;
-
-
 
 public final class StoreUi implements StoreBilling.Events {
 
@@ -50,13 +46,14 @@ public final class StoreUi implements StoreBilling.Events {
 
   private JSONObject previewPackage;
 
-
-
   static class SquareFrameLayout extends FrameLayout {
 
-    public SquareFrameLayout(Context context) { super(context); }
+    public SquareFrameLayout(Context context) {
+      super(context);
+    }
 
-    @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+    @Override
+    protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
 
       super.onMeasure(widthMeasureSpec, widthMeasureSpec);
 
@@ -64,45 +61,57 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   public StoreUi(Activity activity, ViewGroup container, ViewGroup headerActionContainer, Runnable onStyleChanged) {
-
-    this.activity = activity;
-
-    this.container = container;
-
-    this.headerActionContainer = headerActionContainer;
-
-    this.onStyleChanged = onStyleChanged;
-
-    this.ui = new CommerceUi(activity);
-
-    this.billing = StoreBilling.create(activity);
-
-    NativeApi.shared.initialize(activity, ServerConfig.DEFAULT_ORIGIN);
-
-
-
-    JSONObject cached = NativeApi.shared.cachedGet("/api/store");
-
-    if (cached != null) {
-
-      catalog = cached;
-
-      draw();
-
-    } else {
-
-      renderLoading();
-
-    }
-
-    load(true);
-
+    this(activity, container, headerActionContainer, onStyleChanged, true);
   }
 
+  StoreUi(Activity activity, ViewGroup container, ViewGroup headerActionContainer, Runnable onStyleChanged,
+      boolean autoLoad) {
+    this.activity = activity;
+    this.container = container;
+    this.headerActionContainer = headerActionContainer;
+    this.onStyleChanged = onStyleChanged;
+    this.ui = new CommerceUi(activity);
+    this.billing = StoreBilling.create(activity);
+    NativeApi.shared.initialize(activity, ServerConfig.DEFAULT_ORIGIN);
+    if (autoLoad) {
+      JSONObject cached = NativeApi.shared.cachedGet("/api/store");
+      if (cached != null) {
+        catalog = cached;
+        draw();
+      } else {
+        renderLoading();
+      }
+      load(true);
+    }
+  }
 
+  void setCatalogAndTab(JSONObject nextCatalog, String nextTab) {
+    this.catalog = nextCatalog;
+    if (nextTab != null && !nextTab.isEmpty()) {
+      this.selectedTab = nextTab;
+    }
+  }
+
+  String currentTab() {
+    return selectedTab;
+  }
+
+  JSONObject currentCatalog() {
+    return catalog;
+  }
+
+  void selectTabInternal(String key) {
+    selectTab(key);
+  }
+
+  void showPlanInternal(JSONObject p) {
+    showPlan(p);
+  }
+
+  void reloadInternal(boolean connect) {
+    load(connect);
+  }
 
   private int dp(int value) {
 
@@ -110,23 +119,17 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   private String tr(String s) {
 
     return I18n.t(s);
 
   }
 
-
-
   private int variant() {
 
     return WebTheme.isDark(activity) ? 1 : 0;
 
   }
-
-
 
   private GradientDrawable round(int color, int radius) {
 
@@ -140,19 +143,15 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   private GradientDrawable gradient(int a, int b, int radius) {
 
-    GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{a, b});
+    GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] { a, b });
 
     g.setCornerRadius(dp(radius));
 
     return g;
 
   }
-
-
 
   private boolean owns(String id) {
 
@@ -162,7 +161,8 @@ public final class StoreUi implements StoreBilling.Events {
 
       for (int i = 0; i < owned.length(); i++) {
 
-        if (id.equals(owned.optString(i))) return true;
+        if (id.equals(owned.optString(i)))
+          return true;
 
       }
 
@@ -171,8 +171,6 @@ public final class StoreUi implements StoreBilling.Events {
     return false;
 
   }
-
-
 
   private boolean ownsPackage(String id) {
 
@@ -182,7 +180,8 @@ public final class StoreUi implements StoreBilling.Events {
 
       for (int i = 0; i < all.length(); i++) {
 
-        if (id.equals(all.optString(i))) return true;
+        if (id.equals(all.optString(i)))
+          return true;
 
       }
 
@@ -192,33 +191,33 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   private boolean isEquipped(JSONObject p) {
 
-    if (catalog == null) return false;
+    if (catalog == null)
+      return false;
 
     String id = p.optString("id"), kind = p.optString("kind");
 
-    if (kind.equals("style")) return id.equals(catalog.optString("appearance"));
+    if (kind.equals("style"))
+      return id.equals(catalog.optString("appearance"));
 
     if (kind.equals("live") && !id.equals("live_game_30")) {
 
       String liveDeco = catalog.isNull("liveDecoration") ? "" : catalog.optString("liveDecoration");
 
-      if (liveDeco.isEmpty()) liveDeco = catalog.isNull("liveTheme") ? "" : catalog.optString("liveTheme");
+      if (liveDeco.isEmpty())
+        liveDeco = catalog.isNull("liveTheme") ? "" : catalog.optString("liveTheme");
 
       return id.equals(liveDeco);
 
     }
 
-    if (kind.equals("member")) return id.equals(catalog.optString("membership"));
+    if (kind.equals("member"))
+      return id.equals(catalog.optString("membership"));
 
     return false;
 
   }
-
-
 
   private String amount(long n) {
 
@@ -226,39 +225,29 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   private String balanceText() {
 
-    if (catalog == null) return "";
+    if (catalog == null)
+      return "";
 
-    return CoinBalanceCard.display(catalog.optLong("purchasedCoins") + catalog.optLong("giftedCoins", catalog.optLong("trialCoins")));
+    return CoinBalanceCard
+        .display(catalog.optLong("purchasedCoins") + catalog.optLong("giftedCoins", catalog.optLong("trialCoins")));
 
   }
 
-
-
-  private void renderLoading() {
-
-    if (container == null) return;
-
+  void renderLoading() {
+    if (container == null)
+      return;
     container.removeAllViews();
-
-    LinearLayout loading = ui.col();
-
-    loading.addView(ui.empty("shopping_bag", tr("Đang tải…")));
-
-    container.addView(loading, new LinearLayout.LayoutParams(-1, -2));
-
+    container.addView(UiMotion.storeSkeleton(activity), new LinearLayout.LayoutParams(-1, -2));
   }
-
-
 
   private void load(boolean connect) {
 
     NativeApi.shared.call("GET", "/api/store", null, (data, error, status) -> {
 
-      if (closed || activity.isFinishing() || activity.isDestroyed()) return;
+      if (closed || activity.isFinishing() || activity.isDestroyed())
+        return;
 
       if (error != null) {
 
@@ -290,33 +279,9 @@ public final class StoreUi implements StoreBilling.Events {
 
       draw();
 
-      if (connect && catalog != null) {
-
-        List<String> ids = new ArrayList<>();
-
-        JSONArray products = catalog.optJSONArray("products");
-
-        if (products != null) {
-
-          for (int i = 0; i < products.length(); i++) {
-
-            JSONObject item = products.optJSONObject(i);
-
-            if (item != null) ids.add(item.optString("id"));
-
-          }
-
-        }
-
-        billing.connect(ids, catalog.optString("accountId"), this);
-
-      }
-
     });
 
   }
-
-
 
   private void selectTab(String key) {
 
@@ -326,43 +291,41 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   private void storeMenu() {
 
-    new Sheet(activity).setTitle(tr("Cửa hàng")).setItemIcons(new String[]{"rotate_ccw", "palette", "info"}).setItems(
+    new Sheet(activity).setTitle(tr("Cửa hàng")).setItemIcons(new String[] { "rotate_ccw", "palette", "info" })
+        .setItems(
 
-      new String[]{tr("Khôi phục giao dịch"), tr("Phong cách mặc định"), tr("Thông tin")},
+            new String[] { tr("Khôi phục giao dịch"), tr("Phong cách mặc định"), tr("Thông tin") },
 
-      (d, n) -> {
+            (d, n) -> {
 
-        if (n == 0) {
+              if (n == 0) {
 
-          billing.restore();
+                billing.restore();
 
-          load(false);
+                load(false);
 
-        } else if (n == 1) {
+              } else if (n == 1) {
 
-          apply("");
+                apply("");
 
-        } else {
+              } else {
 
-          new Sheet(activity).setTitle(tr("Cửa hàng"))
+                new Sheet(activity).setTitle(tr("Cửa hàng"))
 
-            .setMessage(tr("Quyền lợi gắn với tài khoản Kinnect. Xem thử không thay đổi hồ sơ. Giá thanh toán chỉ hiển thị khi Google Play sẵn sàng."))
+                    .setMessage(tr(
+                        "Quyền lợi gắn với tài khoản Kinnect. Xem thử không thay đổi hồ sơ. Giá thanh toán chỉ hiển thị khi Google Play sẵn sàng."))
 
-            .setPositiveButton(tr("Đóng"), null).show();
+                    .setPositiveButton(tr("Đóng"), null).show();
 
-        }
+              }
 
-      }
+            }
 
-    ).show();
+        ).show();
 
   }
-
-
 
   private LinearLayout walletChip() {
 
@@ -386,7 +349,7 @@ public final class StoreUi implements StoreBilling.Events {
 
     chip.addView(icon, new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)));
 
-    TextView amt = ui.text(balanceText(), 13, ui.purpleText, true);
+    TextView amt = KinnectText.tabular(ui.text(balanceText(), 13, ui.purpleText, true));
 
     amt.setPadding(ui.dp(6), 0, 0, 0);
 
@@ -397,12 +360,11 @@ public final class StoreUi implements StoreBilling.Events {
     chip.setContentDescription(I18n.t("Mở ví"));
 
     chip.setOnClickListener(v -> activity.startActivity(new Intent(activity, WalletActivity.class)));
+    UiMotion.attachTactile(chip);
 
     return chip;
 
   }
-
-
 
   private View storeHeroBanner() {
 
@@ -410,19 +372,16 @@ public final class StoreUi implements StoreBilling.Events {
 
     banner.setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(16));
 
-    GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{0xff3b1e6d, 0xff1e1338});
+    GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+        new int[] { 0xff3b1e6d, 0xff1e1338 });
 
     bg.setCornerRadius(ui.dp(20));
 
     banner.setBackground(bg);
 
-
-
     LinearLayout topRow = ui.row();
 
     topRow.setGravity(Gravity.CENTER_VERTICAL);
-
-
 
     LinearLayout tag = ui.row();
 
@@ -443,8 +402,6 @@ public final class StoreUi implements StoreBilling.Events {
     tag.addView(tagText);
 
     topRow.addView(tag, new LinearLayout.LayoutParams(0, -2, 1));
-
-
 
     LinearLayout pill = ui.row();
 
@@ -470,8 +427,6 @@ public final class StoreUi implements StoreBilling.Events {
 
     banner.addView(topRow);
 
-
-
     TextView title = ui.text("Thêm sắc màu.\nThêm chất riêng.", 19, Color.WHITE, true);
 
     title.setPadding(0, ui.dp(10), 0, 0);
@@ -480,13 +435,9 @@ public final class StoreUi implements StoreBilling.Events {
 
     banner.addView(title);
 
-
-
     return banner;
 
   }
-
-
 
   private View interactivePreviewBanner(JSONObject p) {
 
@@ -502,11 +453,10 @@ public final class StoreUi implements StoreBilling.Events {
 
         last = Color.parseColor(colors.getString(1));
 
-      } catch (Exception ignored) {}
+      } catch (Exception ignored) {
+      }
 
     }
-
-
 
     LinearLayout banner = ui.col();
 
@@ -522,13 +472,11 @@ public final class StoreUi implements StoreBilling.Events {
 
     banner.setBackground(bg);
 
-
-
     LinearLayout head = ui.row();
 
     head.setGravity(Gravity.CENTER_VERTICAL);
 
-    TextView title = ui.text(tr("Xem thử") + " · " + p.optString("name"), 14, Color.WHITE, true);
+    TextView title = ui.text(tr("Xem thử") + " · " + tr(p.optString("name")), 14, Color.WHITE, true);
 
     head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
 
@@ -546,8 +494,6 @@ public final class StoreUi implements StoreBilling.Events {
 
     banner.addView(head);
 
-
-
     FrameLayout halo = new FrameLayout(activity);
 
     int avatarSize = ui.dp(76);
@@ -564,8 +510,6 @@ public final class StoreUi implements StoreBilling.Events {
 
     banner.addView(halo, haloLp);
 
-
-
     TextView balloon = ui.text(tr("Xin chào! Đây là bản xem thử."), 14, Color.WHITE, false);
 
     balloon.setGravity(Gravity.CENTER);
@@ -576,7 +520,7 @@ public final class StoreUi implements StoreBilling.Events {
 
     int bgLast = wcagAdapt(last, Color.WHITE, 0xff141024, 4.5);
 
-    GradientDrawable balBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{bgFirst, bgLast});
+    GradientDrawable balBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[] { bgFirst, bgLast });
 
     balBg.setCornerRadius(ui.dp(16));
 
@@ -590,8 +534,6 @@ public final class StoreUi implements StoreBilling.Events {
 
     banner.addView(balloon, balLp);
 
-
-
     TextView note = ui.text(tr("Xem thử không thay đổi hồ sơ thực tế của bạn."), 11, 0xccffffff, false);
 
     note.setGravity(Gravity.CENTER);
@@ -600,13 +542,9 @@ public final class StoreUi implements StoreBilling.Events {
 
     banner.addView(note);
 
-
-
     return banner;
 
   }
-
-
 
   private void previewPlan(JSONObject p) {
 
@@ -616,13 +554,10 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   public void draw() {
 
-    if (closed || container == null) return;
-
-
+    if (closed || container == null)
+      return;
 
     if (headerActionContainer != null) {
 
@@ -652,17 +587,11 @@ public final class StoreUi implements StoreBilling.Events {
 
     }
 
-
-
     container.removeAllViews();
-
-
 
     // 1. Hero banner matching iOS StoreView
 
     container.addView(storeHeroBanner(), new LinearLayout.LayoutParams(-1, -2));
-
-
 
     // 2. 6 Category Filter Tabs
 
@@ -674,29 +603,34 @@ public final class StoreUi implements StoreBilling.Events {
 
     tabs.setPadding(0, ui.dp(10), 0, ui.dp(8));
 
-    for (String key : new String[]{"style", "studio", "live", "gifts", "member", "owned"}) {
+    for (String key : new String[] { "style", "studio", "live", "gifts", "member", "owned" }) {
 
       String title = key.equals("style") ? tr("Phong cách")
 
           : key.equals("studio") ? tr("Studio")
 
-          : key.equals("live") ? tr("Live")
+              : key.equals("live") ? tr("Live")
 
-          : key.equals("gifts") ? tr("Quà")
+                  : key.equals("gifts") ? tr("Quà")
 
-          : key.equals("member") ? tr("Thành viên")
+                      : key.equals("member") ? tr("Thành viên")
 
-          : tr("Của tôi");
+                          : tr("Của tôi");
 
       Button tab = ui.action(title, null, () -> selectTab(key));
 
       tab.setTag("store:tab:" + key);
 
-      tab.setTextSize(11);
+      tab.setTextSize(WebDesign.META);
 
       tab.setPadding(ui.dp(12), ui.dp(5), ui.dp(12), ui.dp(5));
 
-      tab.setCompoundDrawablesRelative(ui.glyph(key.equals("style") ? "palette" : key.equals("live") ? "radio" : key.equals("studio") ? "clapperboard" : key.equals("gifts") ? "gift" : key.equals("member") ? "crown" : "check", selectedTab.equals(key) ? Color.WHITE : ui.purpleText, 16), null, null, null);
+      tab.setCompoundDrawablesRelative(ui.glyph(
+          key.equals("style") ? "palette"
+              : key.equals("live") ? "radio"
+                  : key.equals("studio") ? "clapperboard"
+                      : key.equals("gifts") ? "gift" : key.equals("member") ? "crown" : "check",
+          selectedTab.equals(key) ? Color.WHITE : ui.purpleText, 16), null, null, null);
 
       tab.setCompoundDrawablePadding(ui.dp(4));
 
@@ -748,8 +682,6 @@ public final class StoreUi implements StoreBilling.Events {
 
     container.addView(strip, new LinearLayout.LayoutParams(-1, -2));
 
-
-
     // 3. Interactive live preview banner when active
 
     if (previewPackage != null) {
@@ -762,59 +694,18 @@ public final class StoreUi implements StoreBilling.Events {
 
     }
 
-
-
     body = ui.col();
 
     body.setPadding(0, ui.dp(4), 0, ui.dp(24));
 
     container.addView(body, new LinearLayout.LayoutParams(-1, -2));
 
-
-
-    if (catalog == null) return;
-
-
+    if (catalog == null)
+      return;
 
     if (!selectedTab.equals("owned") && catalog.optJSONArray("packages") != null) {
 
-      if (selectedTab.equals("style") && Distribution.PLAY && catalog.optBoolean("billingReady")) {
-
-        JSONArray products = catalog.optJSONArray("products");
-
-        List<JSONObject> styleProducts = new ArrayList<>();
-
-        for (int i = 0; products != null && i < products.length(); i++) {
-
-          JSONObject p = products.optJSONObject(i);
-
-          if (p != null && "style".equals(p.optString("kind"))) styleProducts.add(p);
-
-        }
-
-        if (!styleProducts.isEmpty()) productGrid(body, styleProducts);
-
-      }
-
       if (selectedTab.equals("studio")) {
-
-        if (Distribution.PLAY && catalog.optBoolean("billingReady")) {
-
-          JSONArray products = catalog.optJSONArray("products");
-
-          List<JSONObject> studioProducts = new ArrayList<>();
-
-          for (int i = 0; products != null && i < products.length(); i++) {
-
-            JSONObject p = products.optJSONObject(i);
-
-            if (p != null && "studio".equals(p.optString("kind"))) studioProducts.add(p);
-
-          }
-
-          if (!studioProducts.isEmpty()) productGrid(body, studioProducts);
-
-        }
 
         JSONArray studioPlans = catalog.optJSONArray("packages");
 
@@ -824,17 +715,22 @@ public final class StoreUi implements StoreBilling.Events {
 
           JSONObject p = studioPlans.optJSONObject(i);
 
-          if (p == null || !p.optString("kind").equals("studio")) continue;
+          if (p == null || !p.optString("kind").equals("studio"))
+            continue;
 
-          if ("video".equals(p.optString("line"))) videoPlans.add(p);
+          if ("video".equals(p.optString("line")))
+            videoPlans.add(p);
 
-          else photoPlans.add(p);
+          else
+            photoPlans.add(p);
 
         }
 
-        if (!videoPlans.isEmpty()) planSection(body, "Studio Video Pro", videoPlans);
+        if (!videoPlans.isEmpty())
+          planSection(body, "Studio Video Pro", videoPlans);
 
-        if (!photoPlans.isEmpty()) planSection(body, "Studio Ảnh Pro", photoPlans);
+        if (!photoPlans.isEmpty())
+          planSection(body, "Studio Ảnh Pro", photoPlans);
 
       }
 
@@ -844,7 +740,7 @@ public final class StoreUi implements StoreBilling.Events {
 
         free.setPadding(ui.dp(14), ui.dp(12), ui.dp(14), ui.dp(12));
 
-        free.addView(ui.text("Trò chuyện", 16, ui.ink, true));
+        free.addView(ui.text("Trò chuyện", 15, ui.ink, true));
 
         free.addView(ui.text("Miễn phí", 12, ui.purpleText, true));
 
@@ -862,7 +758,9 @@ public final class StoreUi implements StoreBilling.Events {
 
           JSONObject p = plans.optJSONObject(i);
 
-          if (p != null && selectedTab.equals(p.optString("kind")) && !(Distribution.PLAY && "live_game_30".equals(p.optString("id")))) gridPlans.add(p);
+          if (p != null && selectedTab.equals(p.optString("kind"))
+              && !(Distribution.PLAY && "live_game_30".equals(p.optString("id"))))
+            gridPlans.add(p);
 
         }
 
@@ -870,25 +768,10 @@ public final class StoreUi implements StoreBilling.Events {
 
       }
 
-    } else if ((selectedTab.equals("style") || selectedTab.equals("studio")) && catalog.optJSONArray("packages") == null) {
-
-      JSONArray products = catalog.optJSONArray("products");
-
-      List<JSONObject> kindProducts = new ArrayList<>();
-
-      for (int i = 0; products != null && i < products.length(); i++) {
-
-        JSONObject p = products.optJSONObject(i);
-
-        if (p != null && selectedTab.equals(p.optString("kind"))) kindProducts.add(p);
-
-      }
-
-      productGrid(body, kindProducts);
-
     } else {
 
-      List<View> styleTiles = new ArrayList<>(), studioTiles = new ArrayList<>(), liveTiles = new ArrayList<>(), giftTiles = new ArrayList<>(), memberTiles = new ArrayList<>();
+      List<View> styleTiles = new ArrayList<>(), studioTiles = new ArrayList<>(), liveTiles = new ArrayList<>(),
+          giftTiles = new ArrayList<>(), memberTiles = new ArrayList<>();
 
       JSONArray all = catalog.optJSONArray("packages");
 
@@ -896,45 +779,33 @@ public final class StoreUi implements StoreBilling.Events {
 
         JSONObject p = all.optJSONObject(i);
 
-        if (p == null || !ownsPackage(p.optString("id"))) continue;
+        if (p == null || !ownsPackage(p.optString("id")))
+          continue;
 
         String kind = p.optString("kind");
 
-        if (kind.equals("style")) styleTiles.add(planTile(p, true));
+        if (kind.equals("style"))
+          styleTiles.add(planTile(p, true));
 
-        else if (kind.equals("live") && !p.optString("id").equals("live_game_30")) liveTiles.add(planTile(p, true));
+        else if (kind.equals("live") && !p.optString("id").equals("live_game_30"))
+          liveTiles.add(planTile(p, true));
 
-        else if (kind.equals("gifts")) giftTiles.add(planTile(p, true));
+        else if (kind.equals("gifts"))
+          giftTiles.add(planTile(p, true));
 
-        else if (kind.equals("member")) memberTiles.add(planTile(p, true));
-
-      }
-
-      JSONArray products = catalog.optJSONArray("products");
-
-      boolean studioPermanent = catalog.optBoolean("studioProPermanent");
-
-      for (int i = 0; products != null && i < products.length(); i++) {
-
-        JSONObject p = products.optJSONObject(i);
-
-        if (p == null) continue;
-
-        String pid = p.optString("id");
-
-        if (!owns(pid) && !(pid.equals("kinnect_studio_pro") && studioPermanent)) continue;
-
-        if (p.optString("kind").equals("style")) styleTiles.add(product(p, false));
-
-        else if (p.optString("kind").equals("studio") && studioPermanent) studioTiles.add(product(p, false));
+        else if (kind.equals("member"))
+          memberTiles.add(planTile(p, true));
 
       }
 
-      if (catalog.optLong("studioVideoUntil") > System.currentTimeMillis()) studioTiles.add(studioLineTile(true));
+      if (catalog.optLong("studioVideoUntil") > System.currentTimeMillis())
+        studioTiles.add(studioLineTile(true));
 
-      if (catalog.optLong("studioPhotoUntil") > System.currentTimeMillis()) studioTiles.add(studioLineTile(false));
+      if (catalog.optLong("studioPhotoUntil") > System.currentTimeMillis())
+        studioTiles.add(studioLineTile(false));
 
-      if (!Distribution.PLAY && catalog.optLong("liveGameUntil") > System.currentTimeMillis()) liveTiles.add(livePassTile());
+      if (!Distribution.PLAY && catalog.optLong("liveGameUntil") > System.currentTimeMillis())
+        liveTiles.add(livePassTile());
 
       LinearLayout invBox = null;
 
@@ -960,7 +831,8 @@ public final class StoreUi implements StoreBilling.Events {
 
           JSONObject g = inv.optJSONObject(i);
 
-          if (g == null || g.optInt("quantity") <= 0) continue;
+          if (g == null || g.optInt("quantity") <= 0)
+            continue;
 
           String gid = g.optString("giftId"), gname = LiveGiftExperience.name(gid);
 
@@ -968,9 +840,10 @@ public final class StoreUi implements StoreBilling.Events {
 
           line.setPadding(0, ui.dp(4), 0, ui.dp(4));
 
-          line.addView(ui.text(gname != null ? gname : gid, 12, ui.ink, false), new LinearLayout.LayoutParams(0, -2, 1));
+          line.addView(ui.text(gname != null ? gname : gid, 12, ui.ink, false),
+              new LinearLayout.LayoutParams(0, -2, 1));
 
-          TextView qty = ui.badge(tr("Trong kho") + " · " + g.optInt("quantity"));
+          TextView qty = KinnectText.tabular(ui.badge(tr("Trong kho") + " · " + g.optInt("quantity")));
 
           qty.setTextSize(10);
 
@@ -1042,23 +915,21 @@ public final class StoreUi implements StoreBilling.Events {
 
       }
 
-      if (count == 0) ui.add(body, ui.empty("shopping_bag", "Chưa có sản phẩm"), 24);
+      if (count == 0)
+        ui.add(body, ui.empty("shopping_bag", "Chưa có sản phẩm"), 24);
 
     }
 
   }
 
-
-
   private void buyPlan(JSONObject p) {
 
-    if (Distribution.PLAY && p != null && "live_game_30".equals(p.optString("id"))) return;
+    if (Distribution.PLAY && p != null && "live_game_30".equals(p.optString("id")))
+      return;
 
     PackagePurchase.buy(activity, p, catalog, () -> load(false), () -> usePackage(p));
 
   }
-
-
 
   private boolean isConsumableGift(JSONObject p) {
 
@@ -1086,13 +957,16 @@ public final class StoreUi implements StoreBilling.Events {
 
   private boolean studioLineActive(JSONObject p) {
 
-    if (catalog == null || !isStackableStudio(p)) return false;
+    if (catalog == null || !isStackableStudio(p))
+      return false;
 
     String line = p.optString("line");
 
-    if ("video".equals(line)) return catalog.optLong("studioVideoUntil") > System.currentTimeMillis();
+    if ("video".equals(line))
+      return catalog.optLong("studioVideoUntil") > System.currentTimeMillis();
 
-    if ("photo".equals(line)) return catalog.optLong("studioPhotoUntil") > System.currentTimeMillis();
+    if ("photo".equals(line))
+      return catalog.optLong("studioPhotoUntil") > System.currentTimeMillis();
 
     return catalog.optLong("studioProUntil") > System.currentTimeMillis();
 
@@ -1124,25 +998,30 @@ public final class StoreUi implements StoreBilling.Events {
 
         final String target = isEquipped(p) ? "" : id;
 
-        NativeApi.shared.call("POST", "/api/store/packages/apply", new JSONObject().put("productId", target), (data, error, status) -> {
+        NativeApi.shared.call("POST", "/api/store/packages/apply", new JSONObject().put("productId", target),
+            (data, error, status) -> {
 
-          if (closed || activity.isFinishing() || activity.isDestroyed()) return;
+              if (closed || activity.isFinishing() || activity.isDestroyed())
+                return;
 
-          if (error != null) message(tr("Chưa áp dụng được."));
+              if (error != null)
+                message(tr("Chưa áp dụng được."));
 
-          else {
+              else {
 
-            message(target.isEmpty() ? tr("Đã gỡ trang trí.") : tr("Đã áp dụng phong cách."));
+                message(target.isEmpty() ? tr("Đã gỡ trang trí.") : tr("Đã áp dụng phong cách."));
 
-            load(false);
+                load(false);
 
-            if (onStyleChanged != null) onStyleChanged.run();
+                if (onStyleChanged != null)
+                  onStyleChanged.run();
 
-          }
+              }
 
-        });
+            });
 
-      } catch (Exception ignored) {}
+      } catch (Exception ignored) {
+      }
 
       return;
 
@@ -1160,7 +1039,8 @@ public final class StoreUi implements StoreBilling.Events {
 
     }
 
-    if (isMembership(p)) return;
+    if (isMembership(p))
+      return;
 
     selectedTab = "owned";
 
@@ -1168,31 +1048,33 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   private void apply(String id) {
 
     try {
 
       final String target = id == null ? "" : id;
 
-      NativeApi.shared.call("POST", "/api/store/style", new JSONObject().put("productId", target), (data, error, status) -> {
+      NativeApi.shared.call("POST", "/api/store/style", new JSONObject().put("productId", target),
+          (data, error, status) -> {
 
-        if (closed || activity.isFinishing() || activity.isDestroyed()) return;
+            if (closed || activity.isFinishing() || activity.isDestroyed())
+              return;
 
-        if (error != null) message(error);
+            if (error != null)
+              message(error);
 
-        else {
+            else {
 
-          message(target.isEmpty() ? tr("Đã gỡ trang trí.") : tr("Đã áp dụng phong cách."));
+              message(target.isEmpty() ? tr("Đã gỡ trang trí.") : tr("Đã áp dụng phong cách."));
 
-          load(false);
+              load(false);
 
-          if (onStyleChanged != null) onStyleChanged.run();
+              if (onStyleChanged != null)
+                onStyleChanged.run();
 
-        }
+            }
 
-      });
+          });
 
     } catch (Exception e) {
 
@@ -1202,45 +1084,37 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   private LinearLayout tileCard() {
-
     LinearLayout card = ui.section();
-
     card.setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8));
-
     GradientDrawable bg = ui.round(ui.card, 16);
-
     bg.setStroke(Math.max(1, ui.dp(1)), WebDesign.LINE[WebTheme.isDark(activity) ? 1 : 0]);
-
     card.setBackground(bg);
-
     card.setElevation(0);
-
+    UiMotion.attachTactile(card, 0.97f, true);
     return card;
-
   }
-
-
 
   private String kindLabel(String kind) {
 
-    if (kind.equals("style")) return tr("Phong cách");
+    if (kind.equals("style"))
+      return tr("Phong cách");
 
-    if (kind.equals("member")) return tr("Thành viên");
+    if (kind.equals("member"))
+      return tr("Thành viên");
 
-    if (kind.equals("gifts")) return tr("Quà Live");
+    if (kind.equals("gifts"))
+      return tr("Quà Live");
 
-    if (kind.equals("live")) return tr("Live");
+    if (kind.equals("live"))
+      return tr("Live");
 
-    if (kind.equals("studio")) return tr("Studio");
+    if (kind.equals("studio"))
+      return tr("Studio");
 
     return tr("Gói");
 
   }
-
-
 
   private static int ribbonColor(String tier) {
 
@@ -1248,19 +1122,21 @@ public final class StoreUi implements StoreBilling.Events {
 
         : "epic".equals(tier) ? 0xffd8b4fe
 
-        : "rare".equals(tier) ? 0xff7dd3fc
+            : "rare".equals(tier) ? 0xff7dd3fc
 
-        : Color.WHITE;
+                : Color.WHITE;
 
   }
 
   private TextView chipAction(String label, boolean enabled, Runnable click) {
 
-    TextView t = ui.text(label, 10, Color.WHITE, true);
+    TextView t = ui.text(label, 11, Color.WHITE, true);
 
     t.setGravity(Gravity.CENTER);
 
     t.setSingleLine(true);
+
+    t.setEllipsize(android.text.TextUtils.TruncateAt.END);
 
     int raw48 = ui.dpRaw(48);
 
@@ -1276,15 +1152,17 @@ public final class StoreUi implements StoreBilling.Events {
 
     t.setBackground(ui.round(enabled ? ui.purple : ui.soft, 99));
 
-    if (!enabled) t.setTextColor(ui.mutedStrict);
+    if (!enabled)
+      t.setTextColor(ui.mutedStrict);
 
-    if (enabled && click != null) t.setOnClickListener(v -> click.run());
+    if (enabled && click != null) {
+      t.setOnClickListener(v -> click.run());
+      UiMotion.attachTactile(t, 0.97f, true);
+    }
 
     return t;
 
   }
-
-
 
   private View planTile(JSONObject p, boolean owned) {
 
@@ -1360,7 +1238,8 @@ public final class StoreUi implements StoreBilling.Events {
 
     String label = p.optString("name");
 
-    if (label.isEmpty()) label = studio ? tr("Studio") : tr("Gói");
+    if (label.isEmpty())
+      label = studio ? tr("Studio") : tr("Gói");
 
     TextView name = ui.text(label, 14, ui.ink, true);
 
@@ -1373,8 +1252,6 @@ public final class StoreUi implements StoreBilling.Events {
     np.topMargin = ui.dp(6);
 
     card.addView(name, np);
-
-
 
     String[] ident = StorePackageDesign.identity(id);
 
@@ -1390,11 +1267,10 @@ public final class StoreUi implements StoreBilling.Events {
 
     card.addView(meta);
 
-
-
     // Coin price chip
-
-    TextView price = ui.text(amount(p.optLong("priceCoins")) + " " + tr("xu"), 13, v == 1 ? 0xfffbbf24 : 0xffb45309, true);
+    TextView price = KinnectText
+        .tabular(ui.text(amount(p.optLong("priceCoins")) + " " + tr("xu"), 13, v == 1 ? 0xfffbbf24 : 0xffb45309, true));
+    price.setTag("store:price:" + id);
 
     price.setCompoundDrawablesRelative(CoinBalanceCard.coin(activity, ui.dp(13)), null, null, null);
 
@@ -1406,8 +1282,6 @@ public final class StoreUi implements StoreBilling.Events {
 
     card.addView(price, pp);
 
-
-
     // Actions row
 
     LinearLayout actionRow = ui.row();
@@ -1416,13 +1290,13 @@ public final class StoreUi implements StoreBilling.Events {
 
     actionRow.setGravity(Gravity.CENTER_VERTICAL);
 
-
-
     TextView previewBtn = chipAction(studio && lineActive ? tr("Mở") : tr("Xem thử"), true, () -> {
 
-      if (studio && lineActive) usePackage(p);
+      if (studio && lineActive)
+        usePackage(p);
 
-      else previewPlan(p);
+      else
+        previewPlan(p);
 
     });
 
@@ -1442,15 +1316,15 @@ public final class StoreUi implements StoreBilling.Events {
 
     UiMetrics.enforceMinTouchTarget(previewBtn);
 
-
-
     TextView buyBtn;
 
     if (gift) {
 
-      buyBtn = available ? chipAction(active ? tr("Mua thêm") : tr("Đổi"), true, () -> buyPlan(p)) : chipAction(tr("Sắp ra mắt"), false, null);
+      buyBtn = available ? chipAction(active ? tr("Mua thêm") : tr("Đổi"), true, () -> buyPlan(p))
+          : chipAction(tr("Sắp ra mắt"), false, null);
 
-      if (available) buyBtn.setBackground(gradient(WebDesign.HERO_GRADIENT[0], WebDesign.HERO_GRADIENT[1], 99));
+      if (available)
+        buyBtn.setBackground(gradient(WebDesign.HERO_GRADIENT[0], WebDesign.HERO_GRADIENT[1], 99));
 
     } else if (studio) {
 
@@ -1462,9 +1336,11 @@ public final class StoreUi implements StoreBilling.Events {
 
       }
 
-      else if (lineActive) buyBtn = chipAction(tr("Dùng"), true, () -> usePackage(p));
+      else if (lineActive)
+        buyBtn = chipAction(tr("Dùng"), true, () -> usePackage(p));
 
-      else buyBtn = chipAction(tr("Sắp ra mắt"), false, null);
+      else
+        buyBtn = chipAction(tr("Sắp ra mắt"), false, null);
 
     } else if (member) {
 
@@ -1528,8 +1404,6 @@ public final class StoreUi implements StoreBilling.Events {
 
     UiMetrics.enforceMinTouchTarget(buyBtn);
 
-
-
     card.addView(actionRow);
 
     card.setOnClickListener(w -> showPlan(p));
@@ -1537,8 +1411,6 @@ public final class StoreUi implements StoreBilling.Events {
     return card;
 
   }
-
-
 
   private void planGrid(LinearLayout parent, List<JSONObject> plans) {
 
@@ -1582,8 +1454,6 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   private void ownedGrid(LinearLayout parent, List<View> tiles) {
 
     for (int i = 0; i < tiles.size(); i += 2) {
@@ -1626,8 +1496,6 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   private void ownSection(LinearLayout parent, String title, List<View> tiles) {
 
     TextView head = ui.text(title, 14, ui.ink, true);
@@ -1639,8 +1507,6 @@ public final class StoreUi implements StoreBilling.Events {
     ownedGrid(parent, tiles);
 
   }
-
-
 
   private void planSection(LinearLayout parent, String title, List<JSONObject> plans) {
 
@@ -1654,25 +1520,27 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   private String durationText(long until) {
 
-    if (until > 4102444800000L) return tr("Không giới hạn");
+    if (until > 4102444800000L)
+      return tr("Không giới hạn");
 
     long days = Math.max(0, (until - System.currentTimeMillis() + 86399999L) / 86400000L);
 
-    if (days <= 0) return tr("Hết hạn");
+    if (days <= 0)
+      return tr("Hết hạn");
 
     long years = days / 365, months = (days % 365) / 30, rest = days % 30;
 
     StringBuilder out = new StringBuilder();
 
-    if (years > 0) out.append(years).append(" ").append(tr("năm"));
+    if (years > 0)
+      out.append(years).append(" ").append(tr("năm"));
 
     if (months > 0) {
 
-      if (out.length() > 0) out.append(" ");
+      if (out.length() > 0)
+        out.append(" ");
 
       out.append(months).append(" ").append(tr("tháng"));
 
@@ -1680,7 +1548,8 @@ public final class StoreUi implements StoreBilling.Events {
 
     if (rest > 0) {
 
-      if (out.length() > 0) out.append(" ");
+      if (out.length() > 0)
+        out.append(" ");
 
       out.append(rest).append(" ").append(tr("ngày"));
 
@@ -1689,8 +1558,6 @@ public final class StoreUi implements StoreBilling.Events {
     return tr("Còn") + " " + out;
 
   }
-
-
 
   private View livePassTile() {
 
@@ -1722,7 +1589,8 @@ public final class StoreUi implements StoreBilling.Events {
 
     SquareFrameLayout sqArt = new SquareFrameLayout(activity);
 
-    if (pass != null) sqArt.addView(new StorePackageDesign.Art(activity, pass), new FrameLayout.LayoutParams(-1, -1));
+    if (pass != null)
+      sqArt.addView(new StorePackageDesign.Art(activity, pass), new FrameLayout.LayoutParams(-1, -1));
 
     card.addView(sqArt, new LinearLayout.LayoutParams(-1, -2));
 
@@ -1732,7 +1600,9 @@ public final class StoreUi implements StoreBilling.Events {
 
     card.addView(name);
 
-    String untilText = passUntil > 4102444800000L ? tr("Không giới hạn") : tr("Hết hạn") + " · " + new java.text.SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(new Date(passUntil));
+    String untilText = passUntil > 4102444800000L ? tr("Không giới hạn")
+        : tr("Hết hạn") + " · "
+            + new java.text.SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(new Date(passUntil));
 
     TextView meta = ui.text(untilText, 10, ui.mutedStrict, false);
 
@@ -1755,8 +1625,6 @@ public final class StoreUi implements StoreBilling.Events {
     return card;
 
   }
-
-
 
   private View studioLineTile(boolean video) {
 
@@ -1788,7 +1656,8 @@ public final class StoreUi implements StoreBilling.Events {
 
     SquareFrameLayout sqArt = new SquareFrameLayout(activity);
 
-    if (artSource != null) sqArt.addView(new StorePackageDesign.Art(activity, artSource), new FrameLayout.LayoutParams(-1, -1));
+    if (artSource != null)
+      sqArt.addView(new StorePackageDesign.Art(activity, artSource), new FrameLayout.LayoutParams(-1, -1));
 
     card.addView(sqArt, new LinearLayout.LayoutParams(-1, -2));
 
@@ -1822,169 +1691,23 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
-  private void productGrid(LinearLayout parent, List<JSONObject> products) {
-
-    for (int i = 0; i < products.size(); i += 2) {
-
-      LinearLayout row = ui.row();
-
-      row.setBaselineAligned(false);
-
-      LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
-
-      rp.topMargin = ui.dp(8);
-
-      parent.addView(row, rp);
-
-      View first = product(products.get(i), true);
-
-      LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(0, -2, 1);
-
-      fp.rightMargin = ui.dp(4);
-
-      row.addView(first, fp);
-
-      if (i + 1 < products.size()) {
-
-        View second = product(products.get(i + 1), true);
-
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(0, -2, 1);
-
-        sp.leftMargin = ui.dp(4);
-
-        row.addView(second, sp);
-
-      } else {
-
-        row.addView(new View(activity), new LinearLayout.LayoutParams(0, -2, 1));
-
-      }
-
-    }
-
-  }
-
-
-
-  private View product(JSONObject p, boolean actions) {
-
-    String id = p.optString("id");
-
-    boolean studio = p.optString("kind").equals("studio"), free = studio && catalog.optBoolean("studioProFree"), permanent = id.equals("kinnect_studio_pro") && catalog.optBoolean("studioProPermanent"), owned = id.equals("kinnect_studio_pro") ? permanent : owns(id), applied = id.equals(catalog.optString("appearance"));
-
-    String state = free ? "Miễn phí" : owned ? (applied ? "Đang dùng" : (permanent ? "Vĩnh viễn" : "Đã có")) : (Distribution.PLAY && catalog.optBoolean("billingReady") && prices.containsKey(id) ? "Mua một lần" : "Chưa mở bán");
-
-    LinearLayout card = tileCard();
-
-    card.setTag("store:product:" + id);
-
-    SquareFrameLayout artWrap = new SquareFrameLayout(activity);
-
-    View art = actions ? new StoreArt(activity, p) : new StorePackageDesign.Art(activity, p);
-
-    art.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-
-    artWrap.addView(art, new FrameLayout.LayoutParams(-1, -1));
-
-    card.addView(artWrap, new LinearLayout.LayoutParams(-1, -2));
-
-    TextView name = ui.text(p.optString("name"), 13, ui.ink, true);
-
-    name.setMaxLines(1);
-
-    name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-
-    name.setPadding(0, ui.dp(6), 0, 0);
-
-    card.addView(name);
-
-    TextView meta = ui.text(studio ? tr("Studio") : tr("Phong cách"), 10, ui.mutedStrict, false);
-
-    meta.setPadding(0, ui.dp(1), 0, 0);
-
-    card.addView(meta);
-
-    LinearLayout footer = ui.row();
-
-    footer.setPadding(0, ui.dp(4), 0, 0);
-
-    footer.addView(ui.text(state, 10, owned || free ? ui.purpleText : ui.mutedStrict, true), new LinearLayout.LayoutParams(0, -2, 1));
-
-    if (actions) {
-
-      TextView chip = null;
-
-      if (free || owned) {
-
-        if (studio) {
-
-          chip = chipAction(tr("Mở"), true, this::chooseMedia);
-
-        } else if (!applied) {
-
-          chip = chipAction(tr("Dùng"), true, () -> apply(id));
-
-        }
-
-      } else if (Distribution.PLAY && catalog.optBoolean("billingReady") && prices.containsKey(id)) {
-
-        chip = chipAction(prices.get(id), true, () -> {
-
-          if (busy) return;
-
-          new Sheet(activity).setTitle(p.optString("name"))
-
-            .setMessage(tr("Mua một lần") + " · " + prices.get(id) + "\n\n" + tr("Quyền lợi gắn với tài khoản Kinnect đang đăng nhập."))
-
-            .setPositiveButton(tr("Tiếp tục với Google Play"), (d, w) -> billing.buy(id))
-
-            .setNegativeButton(tr("Hủy"), null).show();
-
-        });
-
-      } else {
-
-        chip = chipAction(tr("Xem thử"), true, () -> showProduct(p));
-
-      }
-
-      if (chip != null) {
-
-        footer.addView(chip, new LinearLayout.LayoutParams(-2, -2));
-
-        UiMetrics.enforceMinTouchTarget(chip);
-
-      }
-
-    }
-
-    card.addView(footer);
-
-    card.setContentDescription(p.optString("name") + " · " + tr("Xem thử"));
-
-    card.setOnClickListener(v -> showProduct(p));
-
-    return card;
-
-  }
-
-
-
   private void showPlan(JSONObject p) {
 
     String id = p.optString("id");
 
-    if (Distribution.PLAY && "live_game_30".equals(id)) return;
+    if (Distribution.PLAY && "live_game_30".equals(id))
+      return;
 
-    boolean active = ownsPackage(id), gift = isConsumableGift(p), studio = isStackableStudio(p), member = isMembership(p), available = p.optBoolean("available", true), lineActive = active || studioLineActive(p);
+    boolean active = ownsPackage(id), gift = isConsumableGift(p), studio = isStackableStudio(p),
+        member = isMembership(p), available = p.optBoolean("available", true),
+        lineActive = active || studioLineActive(p);
 
     try {
 
       JSONObject details = new JSONObject(p.toString());
 
-      if (!details.has("available")) details.put("available", available);
+      if (!details.has("available"))
+        details.put("available", available);
 
       details.put("adminAccess", catalog != null && catalog.optBoolean("adminAccess"));
 
@@ -1994,7 +1717,8 @@ public final class StoreUi implements StoreBilling.Events {
 
         details.put("actionLabel", active ? "Mua thêm" : "Mua gói");
 
-        if (available) action = () -> buyPlan(p);
+        if (available)
+          action = () -> buyPlan(p);
 
       } else if (studio) {
 
@@ -2040,53 +1764,10 @@ public final class StoreUi implements StoreBilling.Events {
 
       StorePackageDesign.details(activity, details, action);
 
-    } catch (JSONException ignored) {}
+    } catch (JSONException ignored) {
+    }
 
   }
-
-
-
-  private void showProduct(JSONObject p) {
-
-    String id = p.optString("id");
-
-    boolean studio = p.optString("kind").equals("studio"), permanent = id.equals("kinnect_studio_pro") && catalog != null && catalog.optBoolean("studioProPermanent"), owned = id.equals("kinnect_studio_pro") ? permanent : owns(id), free = studio && catalog != null && catalog.optBoolean("studioProFree");
-
-    String description = p.optString(I18n.current().equals("en") ? "descriptionEn" : "description");
-
-    if (id.equals("kinnect_studio_pro") && catalog != null && catalog.optBoolean("studioProFree")) {
-
-      description = tr("Miễn phí trải nghiệm") + "\n\n" + description.replace("Mua một lần, dùng trên tài khoản này.", "").replace("One-time purchase for this account.", "");
-
-    }
-
-    if (!owned && !free && !prices.containsKey(id)) {
-
-      description += "\n\n" + tr("Giá dự kiến, chưa phải giá thanh toán") + ": " + java.text.NumberFormat.getIntegerInstance(new Locale("vi", "VN")).format(p.optInt("referenceVnd")) + "đ";
-
-    }
-
-    Sheet sheet = new Sheet(activity).setTitle(p.optString("name")).setMessage(description + "\n\n" + tr("Xem thử không thay đổi hồ sơ hoặc cấp quyền sử dụng.")).setView(preview(p));
-
-    if (studio && (free || owned)) {
-
-      sheet.setPositiveButton(tr("Mở"), (d, w) -> chooseMedia()).setNegativeButton(tr("Đóng"), null);
-
-    } else if (owned && p.optString("kind").equals("style") && catalog != null && !id.equals(catalog.optString("appearance"))) {
-
-      sheet.setPositiveButton(tr("Dùng"), (d, w) -> apply(id)).setNegativeButton(tr("Đóng"), null);
-
-    } else {
-
-      sheet.setPositiveButton(tr("Đóng"), null);
-
-    }
-
-    sheet.show();
-
-  }
-
-
 
   private static double wcagLinear(int c) {
     double s = c / 255.0;
@@ -2106,7 +1787,8 @@ public final class StoreUi implements StoreBilling.Events {
 
   private static int wcagComposite(int fg, int bg) {
     int a = (fg >>> 24) & 0xff;
-    if (a >= 255) return 0xff000000 | (fg & 0x00ffffff);
+    if (a >= 255)
+      return 0xff000000 | (fg & 0x00ffffff);
     int r = (((fg >> 16) & 0xff) * a + ((bg >> 16) & 0xff) * (255 - a) + 127) / 255;
     int g = (((fg >> 8) & 0xff) * a + ((bg >> 8) & 0xff) * (255 - a) + 127) / 255;
     int b = ((fg & 0xff) * a + (bg & 0xff) * (255 - a) + 127) / 255;
@@ -2124,128 +1806,63 @@ public final class StoreUi implements StoreBilling.Events {
     int base = wcagComposite(accent, against);
     for (int i = 0; i <= 200; i++) {
       int candidate = i == 0 ? base : wcagBlend(base, target, i / 200.0);
-      if (wcagContrast(candidate, against) >= minRatio) return candidate;
+      if (wcagContrast(candidate, against) >= minRatio)
+        return candidate;
     }
     return 0xff000000 | (target & 0x00ffffff);
   }
 
-  private View preview(JSONObject product) {
-
-    LinearLayout box = new LinearLayout(activity);
-
-    box.setOrientation(LinearLayout.VERTICAL);
-
-    box.setPadding(dp(12), dp(12), dp(12), dp(12));
-
-    JSONArray colors = product.optJSONArray("colors");
-
-    int color = parseColor(colors, 0, 0xff7c3aed);
-
-    int v = variant();
-
-    int cardBg = WebDesign.CARD[v];
-
-    int demoColor = wcagAdapt(color, cardBg, v == 1 ? 0xfff8f7fc : 0xff141024, 4.5);
-
-    int pillBg = wcagAdapt(color, Color.WHITE, 0xff141024, 4.5);
-
-    TextView demo = new KinnectText(activity);
-
-    demo.setText(product.optString("kind").equals("studio") ? "Aurora · Travel · Cinema" : "Kinnect · " + tr("Hồ sơ minh họa"));
-
-    demo.setTextSize(22);
-
-    demo.setTextColor(demoColor);
-
-    demo.setGravity(Gravity.CENTER);
-
-    GradientDrawable frame = round(cardBg, 18);
-
-    frame.setStroke(dp(3), demoColor);
-
-    demo.setPadding(dp(16), dp(18), dp(16), dp(18));
-
-    demo.setBackground(frame);
-
-    box.addView(demo);
-
-
-
-    TextView chat = new KinnectText(activity);
-
-    chat.setText(tr("Xin chào! Đây là bản xem thử."));
-
-    chat.setTextSize(16);
-
-    chat.setTextColor(Color.WHITE);
-
-    chat.setPadding(dp(16), dp(16), dp(16), dp(16));
-
-    chat.setBackground(round(pillBg, 18));
-
-    LinearLayout.LayoutParams at = new LinearLayout.LayoutParams(-1, -2);
-
-    at.topMargin = dp(18);
-
-    box.addView(chat, at);
-
-    return box;
-
-  }
-
-
-
   private void chooseMedia() {
 
-    new Sheet(activity).setTitle("Studio Pro").setItemIcons(new String[]{"image", "clapperboard"}).setItems(
+    new Sheet(activity).setTitle("Studio Pro").setItemIcons(new String[] { "image", "clapperboard" }).setItems(
 
-      new String[]{tr("Ảnh"), tr("Video")},
+        new String[] { tr("Ảnh"), tr("Video") },
 
-      (d, w) -> {
+        (d, w) -> {
 
-        try {
+          try {
 
-          activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(w == 0 ? "image/*" : "video/*"), w == 0 ? 701 : 700);
+            activity.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(w == 0 ? "image/*" : "video/*"), w == 0 ? 701 : 700);
 
-        } catch (Exception e) {
+          } catch (Exception e) {
 
-          message(tr("Không mở được thư viện tệp."));
+            message(tr("Không mở được thư viện tệp."));
+
+          }
 
         }
-
-      }
 
     ).setNegativeButton(tr("Quay lại"), null).show();
 
   }
 
-
-
   public void prices(Map<String, String> value) {
 
     activity.runOnUiThread(() -> {
 
-      if (closed || activity.isDestroyed()) return;
+      if (closed || activity.isDestroyed())
+        return;
 
       prices.clear();
 
       prices.putAll(value);
 
-      if (catalog != null) draw();
+      if (catalog != null)
+        draw();
 
     });
 
   }
 
-
-
   public void receipt(String product, String token) {
 
     activity.runOnUiThread(() -> {
 
-      if (closed || activity.isDestroyed()) return;
+      if (closed || activity.isDestroyed())
+        return;
 
-      receiptQueue.add(new String[]{product, token});
+      receiptQueue.add(new String[] { product, token });
 
       verifyNext();
 
@@ -2253,11 +1870,10 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   private void verifyNext() {
 
-    if (busy || receiptQueue.isEmpty() || closed || activity.isDestroyed()) return;
+    if (busy || receiptQueue.isEmpty() || closed || activity.isDestroyed())
+      return;
 
     busy = true;
 
@@ -2265,19 +1881,25 @@ public final class StoreUi implements StoreBilling.Events {
 
     try {
 
-      NativeApi.shared.call("POST", "/api/store/verify", new JSONObject().put("productId", receipt[0]).put("purchaseToken", receipt[1]), (data, error, status) -> {
+      NativeApi.shared.call("POST", "/api/store/verify",
+          new JSONObject().put("productId", receipt[0]).put("purchaseToken", receipt[1]), (data, error, status) -> {
 
-        busy = false;
+            busy = false;
 
-        if (closed || activity.isDestroyed()) return;
+            if (closed || activity.isDestroyed())
+              return;
 
-        message(error != null ? error : data.optString("state").equals("PURCHASED") ? tr("Giao dịch đã xác minh. Quyền lợi đã được cập nhật.") : tr("Giao dịch đang chờ xử lý; chưa cấp quyền lợi."));
+            message(error != null ? error
+                : data.optString("state").equals("PURCHASED") ? tr("Giao dịch đã xác minh. Quyền lợi đã được cập nhật.")
+                    : tr("Giao dịch đang chờ xử lý; chưa cấp quyền lợi."));
 
-        if (receiptQueue.isEmpty()) load(false);
+            if (receiptQueue.isEmpty())
+              load(false);
 
-        else verifyNext();
+            else
+              verifyNext();
 
-      });
+          });
 
     } catch (Exception e) {
 
@@ -2290,8 +1912,6 @@ public final class StoreUi implements StoreBilling.Events {
     }
 
   }
-
-
 
   public void message(String text) {
 
@@ -2307,185 +1927,15 @@ public final class StoreUi implements StoreBilling.Events {
 
   }
 
-
-
   public void close() {
 
     closed = true;
 
     SuccessEffects.clear(activity);
 
-    if (billing != null) billing.close();
-
-  }
-
-
-
-  private static int parseColor(JSONArray colors, int idx, int fallback) {
-
-    if (colors == null || idx < 0 || idx >= colors.length()) return fallback;
-
-    String raw = colors.optString(idx, "");
-
-    if (raw == null || raw.trim().isEmpty()) return fallback;
-
-    try {
-
-      return Color.parseColor(raw.trim());
-
-    } catch (IllegalArgumentException ignored) {
-
-      return fallback;
-
-    }
-
-  }
-
-  private static final class StoreArt extends View {
-
-    private final JSONObject product;
-
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-
-    private final Activity activity;
-
-
-
-    StoreArt(Activity activity, JSONObject value) {
-
-      super(activity);
-
-      this.activity = activity;
-
-      this.product = value;
-
-      setContentDescription(value.optString("name") + " · " + I18n.t("Xem thử"));
-
-    }
-
-
-
-    private void box(Canvas c, float l, float t, float r, float b, float radius, int color) {
-
-      paint.setShader(null);
-
-      paint.setColor(color);
-
-      c.drawRoundRect(l, t, r, b, radius, radius, paint);
-
-    }
-
-
-
-    protected void onDraw(Canvas source) {
-
-      super.onDraw(source);
-
-      Canvas c = source;
-
-      int save = c.save();
-
-      c.scale(getWidth() / 300f, getHeight() / 178f);
-
-      JSONArray colors = product.optJSONArray("colors");
-
-      int a = parseColor(colors, 0, 0xff7c3aed);
-
-      int b = parseColor(colors, 1, 0xffc026d3);
-
-      paint.setShader(new LinearGradient(0, 0, 300, 178, a, b, Shader.TileMode.CLAMP));
-
-      c.drawRoundRect(0, 0, 300, 178, 18, 18, paint);
-
-      paint.setShader(null);
-
-      paint.setColor(0x33ffffff);
-
-      c.drawCircle(55, 30, 110, paint);
-
-      paint.setColor(0x22ffffff);
-
-      c.drawCircle(265, 160, 85, paint);
-
-
-
-      if (product.optString("kind").equals("studio")) {
-
-        for (int i = 0; i < 3; i++) {
-
-          float x = 55 + i * 65;
-
-          box(c, x, 30 + (i == 1 ? -8 : 4), x + 55, 132 + (i == 1 ? 8 : 0), 10, 0x55ffffff);
-
-          Drawable icon = WebIcons.load(activity, i == 0 ? "sparkles" : i == 1 ? "play" : "clapperboard");
-
-          if (icon != null) {
-
-            icon.setTint(Color.WHITE);
-
-            icon.setBounds((int) x + 15, 65, (int) x + 40, 90);
-
-            icon.draw(c);
-
-          }
-
-        }
-
-      } else {
-
-        paint.setColor(0x66ffffff);
-
-        paint.setStyle(Paint.Style.STROKE);
-
-        paint.setStrokeWidth(1);
-
-        c.drawCircle(139, 78, 70, paint);
-
-        paint.setStrokeWidth(4);
-
-        c.drawCircle(125, 70, 36, paint);
-
-        paint.setStyle(Paint.Style.FILL);
-
-        paint.setColor(0x44ffffff);
-
-        c.drawCircle(125, 70, 32, paint);
-
-        paint.setColor(Color.WHITE);
-
-        paint.setTypeface(ApprovedTypography.font(activity, Typeface.BOLD));
-
-        paint.setTextSize(32);
-
-        paint.setTextAlign(Paint.Align.CENTER);
-
-        c.drawText("K", 125, 81, paint);
-
-        box(c, 157, 85, 246, 124, 12, 0xeeffffff);
-
-        box(c, 170, 96, 230, 101, 3, a);
-
-        box(c, 170, 108, 212, 112, 3, b);
-
-      }
-
-      paint.setShader(null);
-
-      paint.setColor(Color.WHITE);
-
-      paint.setTextAlign(Paint.Align.CENTER);
-
-      paint.setTypeface(ApprovedTypography.font(activity, Typeface.BOLD));
-
-      paint.setTextSize(9);
-
-      c.restoreToCount(save);
-
-    }
+    if (billing != null)
+      billing.close();
 
   }
 
 }
-
-
-

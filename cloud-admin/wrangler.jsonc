@@ -1,0 +1,68 @@
+{
+  "name": "kinnect-admin-console",
+  "main": "worker.js",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "vars": {
+    "ENVIRONMENT": "production",
+    "PC_ORIGIN": "https://app.kinnect.io.vn"
+  },
+  "assets": {
+    "directory": "./assets",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CONSOLE",
+        "class_name": "AdminConsole"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "AdminConsole"
+      ]
+    }
+  ],
+  "services": [
+    {
+      "binding": "CLOUD_API",
+      "service": "kinnect-cloud-api"
+    }
+  ],
+  "observability": {
+    "enabled": false
+  },
+  "hyperdrive": [
+    {
+      "binding": "CONSOLE_HYPERDRIVE",
+      "id": "d64915a36bbf4108a450f4b5aae1de25"
+    }
+  ],
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "admin.kinnect.io.vn/*",
+      "zone_name": "kinnect.io.vn"
+    },
+    {
+      "pattern": "hotro.kinnect.io.vn/*",
+      "zone_name": "kinnect.io.vn"
+    },
+    {
+      "pattern": "kythuat.kinnect.io.vn/*",
+      "zone_name": "kinnect.io.vn"
+    },
+    {
+      "pattern": "taichinh.kinnect.io.vn/*",
+      "zone_name": "kinnect.io.vn"
+    }
+  ]
+}

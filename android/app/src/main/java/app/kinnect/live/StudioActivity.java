@@ -136,8 +136,7 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
     super.onCreate(state);
     setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-    getWindow().setStatusBarColor(0xff000000);
-    getWindow().setNavigationBarColor(0xff000000);
+    UiMetrics.styleSystemBars(this, 0xff000000, 0xff000000, false);
     final boolean isDebug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     if (isDebug && getIntent() != null && getIntent().getBooleanExtra("ui_review_fixture", false)) {
       NativeApi.enableFixture(this, true);
@@ -335,10 +334,10 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
     filterToast.setBackground(round(0x99141418, 999));
     filterToast.setAlpha(0);
     stage.addView(filterToast, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-    countdown = text("", 92, GCAM_AMBER, true);
+    countdown = KinnectText.tabular(text("", 92, GCAM_AMBER, true));
     countdown.setVisibility(View.GONE);
     stage.addView(countdown, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-    timer = text("", 13, 0xffffffff, true);
+    timer = KinnectText.tabular(text("", 13, 0xffffffff, true));
     timer.setLetterSpacing(0.04f);
     timer.setPadding(dp(14), dp(6), dp(14), dp(6));
     timer.setVisibility(View.GONE);
@@ -490,7 +489,9 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
     btn.setOnClickListener(v -> {
       if (recording || still != null)
         return;
-      glyph.animate().rotationBy(180f).setDuration(260).start();
+      UiMotion.hapticTick(v);
+      if (UiMotion.enabled(this))
+        glyph.animate().rotationBy(180f).setDuration(260).start();
       flip();
     });
     int raw52 = Math.max(UiMetrics.dpRaw(this, 48), dp(52));
@@ -813,7 +814,7 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
   private View filterPanel() {
     LinearLayout box = new LinearLayout(this);
     box.setOrientation(LinearLayout.VERTICAL);
-    final TextView pct = text(Math.round(fx.intensity * 100) + "%", 11.5f, GCAM_AMBER, true);
+    final TextView pct = KinnectText.tabular(text(Math.round(fx.intensity * 100) + "%", 11.5f, GCAM_AMBER, true));
     pct.setShadowLayer(0, 0, 0, 0);
     pct.setGravity(Gravity.END);
     LinearLayout sl = new LinearLayout(this);
@@ -871,10 +872,12 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
       t.setPadding(0, dp(5), 0, 0);
       cell.addView(t);
       cell.setOnClickListener(v -> {
+        UiMotion.hapticTick(v);
         fx.filter = f[0];
         showFilterName(f[1]);
         showPanel("filter");
       });
+      UiMotion.attachTactile(cell, 0.96f, false);
       row.addView(cell, new LinearLayout.LayoutParams(cellW, -2));
       UiMetrics.enforceMinTouchTarget(cell, 48);
     }
@@ -889,7 +892,7 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
   private View beautyPanel() {
     LinearLayout box = new LinearLayout(this);
     box.setOrientation(LinearLayout.VERTICAL);
-    final TextView pct = text(Math.round(fx.get(beautyKey) * 100) + "", 12, GCAM_AMBER, true);
+    final TextView pct = KinnectText.tabular(text(Math.round(fx.get(beautyKey) * 100) + "", 12, GCAM_AMBER, true));
     pct.setShadowLayer(0, 0, 0, 0);
     pct.setGravity(Gravity.END);
     LinearLayout sl = new LinearLayout(this);
@@ -1026,11 +1029,13 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
       t.setPadding(0, dp(4), 0, 0);
       cell.addView(t, new LinearLayout.LayoutParams(-1, -2));
       cell.setOnClickListener(v -> {
+        UiMotion.hapticTick(v);
         fx.sticker = s[0];
         if (!s[0].equals("none") && face == null)
           faceStatus.setText(I18n.t("Đưa khuôn mặt vào khung hình"));
         showPanel("sticker");
       });
+      UiMotion.attachTactile(cell, 0.96f, false);
       GridLayout.LayoutParams lp = new GridLayout.LayoutParams();
       lp.width = size;
       lp.height = -2;
@@ -1067,10 +1072,16 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
     filterToast.setText(name);
     filterToast.animate().cancel();
     filterToast.setAlpha(1f);
-    filterToast.setScaleX(0.9f);
-    filterToast.setScaleY(0.9f);
-    filterToast.animate().scaleX(1f).scaleY(1f).setDuration(180)
-        .withEndAction(() -> filterToast.animate().alpha(0).setStartDelay(650).setDuration(350)).start();
+    if (UiMotion.enabled(this)) {
+      filterToast.setScaleX(0.9f);
+      filterToast.setScaleY(0.9f);
+      filterToast.animate().scaleX(1f).scaleY(1f).setDuration(180)
+          .withEndAction(() -> filterToast.animate().alpha(0).setStartDelay(650).setDuration(350)).start();
+    } else {
+      filterToast.setScaleX(1f);
+      filterToast.setScaleY(1f);
+      filterToast.postDelayed(() -> filterToast.setAlpha(0f), 950);
+    }
   }
 
   private void refreshThumb() {
@@ -1931,6 +1942,7 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
 
   // ======================= Chụp / quay =======================
   private void onShutter() {
+    UiMotion.hapticTap(shutter);
     if (mode.equals("live")) {
       showLiveSetup();
       return;
@@ -1972,10 +1984,15 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
           return;
         }
         countdown.setText(String.valueOf(left[0]));
-        countdown.setScaleX(1.4f);
-        countdown.setScaleY(1.4f);
         countdown.setAlpha(1f);
-        countdown.animate().scaleX(1f).scaleY(1f).alpha(0.6f).setDuration(800).start();
+        if (UiMotion.enabled(StudioActivity.this)) {
+          countdown.setScaleX(1.4f);
+          countdown.setScaleY(1.4f);
+          countdown.animate().scaleX(1f).scaleY(1f).alpha(0.6f).setDuration(800).start();
+        } else {
+          countdown.setScaleX(1f);
+          countdown.setScaleY(1f);
+        }
         left[0]--;
         ui.postDelayed(this, 1000);
       }
@@ -3544,10 +3561,12 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
     @Override
     public boolean onTouchEvent(MotionEvent e) {
       int a = e.getActionMasked();
-      if (a == MotionEvent.ACTION_DOWN)
-        animate().scaleX(0.91f).scaleY(0.91f).setDuration(90).start();
-      else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL)
-        animate().scaleX(1f).scaleY(1f).setDuration(140).start();
+      if (UiMotion.enabled(getContext())) {
+        if (a == MotionEvent.ACTION_DOWN)
+          animate().scaleX(0.91f).scaleY(0.91f).setDuration(90).start();
+        else if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL)
+          animate().scaleX(1f).scaleY(1f).setDuration(140).start();
+      }
       return super.onTouchEvent(e);
     }
 

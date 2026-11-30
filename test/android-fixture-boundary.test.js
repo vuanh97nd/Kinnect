@@ -89,7 +89,7 @@ describe('Android NativeApi Fixture Boundary Tests', () => {
 
   it('proves MainActivity enforces FLAG_DEBUGGABLE before activating fixture', () => {
     assert.match(mainActivitySource, /boolean isDebug = \(getApplicationInfo\(\)\.flags & android\.content\.pm\.ApplicationInfo\.FLAG_DEBUGGABLE\) != 0;/);
-    assert.match(mainActivitySource, /if\(isDebug && intent\.getBooleanExtra\("ui_review_fixture",false\)\)/);
+    assert.match(mainActivitySource, /if\s*\(\s*isDebug\s*&&\s*intent\.getBooleanExtra\("ui_review_fixture",\s*false\)\s*\)/);
   });
 
   it('proves setFixtureEmptyLive is gated by FLAG_DEBUGGABLE and fixtureEnabled', () => {

@@ -1,8 +1,12 @@
+import {randomUUID} from 'node:crypto';
 import {profile} from './profile.js';
-export async function basicDirectory({request,client,user,json}){
- const url=new URL(request.url),path=url.pathname,match=path.match(/^\/api\/users\/([A-Za-z0-9-]+)(?:\/(block))?$/);
- if(!['/api/discover','/api/friends','/api/friend-requests','/api/friend-suggestions'].includes(path)&&!match)return null;
- if(match?.[2]){
+import {notifyCallHubBlock} from './call-hub.js';
+import {sendFcmSocialNotification} from './firebase-push.js';
+export async function basicDirectory({request,env,client,user,json,runBackground}){
+ const schedulePush=p=>typeof runBackground==='function'?runBackground(p):Promise.resolve(p).catch(()=>{});
+ const url=new URL(request.url),path=url.pathname,match=path.match(/^\/api\/users\/([A-Za-z0-9_-]+)(?:\/(block|stats|followers|following|follow|friend-request|friend-request\/respond|friendship))?$/);
+ if(!['/api/discover','/api/friends','/api/friend-requests','/api/friend-suggestions','/api/blocks'].includes(path)&&!match)return null;
+ if(match?.[2]==='block'){
   if(match[1]===user.id)return json({error:'Không thể chặn tài khoản của bạn.'},400);
   if(request.method==='POST'){
    const [low,high]=[user.id,match[1]].sort();
@@ -12,19 +16,105 @@ export async function basicDirectory({request,client,user,json}){
     await client.query('DELETE FROM kinnect_core.follows WHERE (actor=$1 AND target=$2) OR (actor=$2 AND target=$1)',[user.id,match[1]]);
     await client.query('DELETE FROM kinnect_core.friendships WHERE low_id=$1 AND high_id=$2',[low,high]);
     await client.query('COMMIT');
+    await notifyCallHubBlock(env,user.id,match[1]);
    }catch(err){await client.query('ROLLBACK');throw err;}
   }
   else if(request.method==='DELETE')await client.query('DELETE FROM kinnect_core.blocks WHERE actor=$1 AND target=$2',[user.id,match[1]]);
   else return json({error:'Phương thức không hỗ trợ.'},405);
   return json({ok:true});
  }
+ if(match?.[2]==='follow'){
+  const targetId=match[1];
+  if(targetId===user.id)return json({error:'Không thể tự theo dõi.'},400);
+  const blocked=(await client.query('SELECT 1 FROM kinnect_core.blocks WHERE (actor=$1 AND target=$2) OR (actor=$2 AND target=$1) LIMIT 1',[user.id,targetId])).rows.length>0;
+  if(blocked)return json({error:'Không tìm thấy người dùng.'},404);
+  if(request.method==='POST'){
+   const now=Date.now(),notifId='follow_'+randomUUID().replace(/-/g,'').slice(0,20);
+   await client.query('INSERT INTO kinnect_core.follows(actor,target) SELECT $1,id FROM kinnect_core.users WHERE id=$2 AND suspended=0 ON CONFLICT DO NOTHING',[user.id,targetId]);
+   await client.query("INSERT INTO kinnect_core.notifications(id,user_id,actor,kind,ref,seen,created) VALUES($1,$2,$3,'follow',$3,0,$4) ON CONFLICT(id) DO NOTHING",[notifId,targetId,user.id,now]);
+   await schedulePush(sendFcmSocialNotification({env,client,userId:targetId,actor:user,kind:'follow',ref:user.id,notificationId:notifId,created:now}));
+   return json({ok:true,following:true});
+  }
+  if(request.method==='DELETE'){
+   await client.query('DELETE FROM kinnect_core.follows WHERE actor=$1 AND target=$2',[user.id,targetId]);
+   return json({ok:true,following:false});
+  }
+  return json({error:'Phương thức không hỗ trợ.'},405);
+ }
+ if(match?.[2]==='friend-request'||match?.[2]==='friend-request/respond'||match?.[2]==='friendship'){
+  const targetId=match[1];
+  if(targetId===user.id)return json({error:'Thao tác không hợp lệ.'},400);
+  const blocked=(await client.query('SELECT 1 FROM kinnect_core.blocks WHERE (actor=$1 AND target=$2) OR (actor=$2 AND target=$1) LIMIT 1',[user.id,targetId])).rows.length>0;
+  if(blocked)return json({error:'Không tìm thấy người dùng.'},404);
+  const [low,high]=[user.id,targetId].sort();
+  if(match[2]==='friend-request'&&request.method==='POST'){
+   const targetExists=(await client.query('SELECT id FROM kinnect_core.users WHERE id=$1 AND suspended=0',[targetId])).rows[0];
+   if(!targetExists)return json({error:'Không tìm thấy người dùng.'},404);
+   const cur=(await client.query('SELECT * FROM kinnect_core.friendships WHERE low_id=$1 AND high_id=$2',[low,high])).rows[0];
+   if(cur?.status==='accepted')return json({ok:true,friendship:'friends'});
+   if(cur?.status==='pending'&&cur.requester!==user.id){
+    const now=Date.now(),notifId='fa_'+randomUUID().replace(/-/g,'').slice(0,20);
+    await client.query("UPDATE kinnect_core.friendships SET status='accepted' WHERE low_id=$1 AND high_id=$2",[low,high]);
+    await client.query("INSERT INTO kinnect_core.notifications(id,user_id,actor,kind,ref,seen,created) VALUES($1,$2,$3,'friend_accept',$3,0,$4) ON CONFLICT(id) DO NOTHING",[notifId,targetId,user.id,now]);
+    await schedulePush(sendFcmSocialNotification({env,client,userId:targetId,actor:user,kind:'friend_accept',ref:user.id,notificationId:notifId,created:now}));
+    return json({ok:true,friendship:'friends'});
+   }
+   const now=Date.now(),notifId='fr_'+randomUUID().replace(/-/g,'').slice(0,20);
+   if(!cur)await client.query("INSERT INTO kinnect_core.friendships(low_id,high_id,status,requester,created) VALUES($1,$2,'pending',$3,$4) ON CONFLICT DO NOTHING",[low,high,user.id,now]);
+   await client.query("INSERT INTO kinnect_core.notifications(id,user_id,actor,kind,ref,seen,created) VALUES($1,$2,$3,'friend_request',$3,0,$4) ON CONFLICT(id) DO NOTHING",[notifId,targetId,user.id,now]);
+   await schedulePush(sendFcmSocialNotification({env,client,userId:targetId,actor:user,kind:'friend_request',ref:user.id,notificationId:notifId,created:now}));
+   return json({ok:true,friendship:'outgoing'});
+  }
+  if(match[2]==='friend-request'&&request.method==='DELETE'){
+   await client.query("DELETE FROM kinnect_core.friendships WHERE low_id=$1 AND high_id=$2 AND status='pending' AND requester=$3",[low,high,user.id]);
+   return json({ok:true,friendship:'none'});
+  }
+  if(match[2]==='friend-request/respond'&&request.method==='POST'){
+   let b={};try{b=JSON.parse((await request.text())||'{}');}catch{}
+   const action=b?.action==='accept'?'accept':'decline';
+   if(action==='accept'){
+    const now=Date.now(),notifId='fa_'+randomUUID().replace(/-/g,'').slice(0,20);
+    const upd=await client.query("UPDATE kinnect_core.friendships SET status='accepted' WHERE low_id=$1 AND high_id=$2 AND status='pending' AND requester<>$3 RETURNING *",[low,high,user.id]);
+    if(upd.rows.length){
+     await client.query("INSERT INTO kinnect_core.notifications(id,user_id,actor,kind,ref,seen,created) VALUES($1,$2,$3,'friend_accept',$3,0,$4) ON CONFLICT(id) DO NOTHING",[notifId,targetId,user.id,now]);
+     await schedulePush(sendFcmSocialNotification({env,client,userId:targetId,actor:user,kind:'friend_accept',ref:user.id,notificationId:notifId,created:now}));
+    }
+    return json({ok:true,friendship:upd.rows.length?'friends':'none'});
+   }
+   await client.query("DELETE FROM kinnect_core.friendships WHERE low_id=$1 AND high_id=$2 AND status='pending'",[low,high]);
+   return json({ok:true,friendship:'none'});
+  }
+  if(match[2]==='friendship'&&request.method==='DELETE'){
+   await client.query("DELETE FROM kinnect_core.friendships WHERE low_id=$1 AND high_id=$2 AND status='accepted'",[low,high]);
+   return json({ok:true,friendship:'none'});
+  }
+  return json({error:'Phương thức không hỗ trợ.'},405);
+ }
  if(request.method!=='GET')return json({error:'Chức năng này cần máy chủ PC.'},503);
+ if(path==='/api/blocks'){
+  const blockedRows=(await client.query('SELECT u.* FROM kinnect_core.blocks b JOIN kinnect_core.users u ON u.id=b.target WHERE b.actor=$1 ORDER BY u.created DESC',[user.id])).rows;
+  return json({users:blockedRows.map(r=>profile(r,false))});
+ }
  const excluded=(await client.query('SELECT target id FROM kinnect_core.blocks WHERE actor=$1 UNION SELECT actor id FROM kinnect_core.blocks WHERE target=$1',[user.id])).rows.map(x=>x.id);
  const friends=(await client.query('SELECT * FROM kinnect_core.friendships WHERE low_id=$1 OR high_id=$1',[user.id])).rows;
  const following=(await client.query('SELECT target FROM kinnect_core.follows WHERE actor=$1',[user.id])).rows.map(x=>x.target);
- const render=row=>{const peer=friends.find(f=>[f.low_id,f.high_id].includes(row.id));return {...profile(row,row.id===user.id),following:following.includes(row.id),friendship:peer?(peer.status==='accepted'?'friends':peer.requester===user.id?'outgoing':'incoming'):'none',posts:0,followers:0,followingCount:0};};
+ const render=row=>{const peer=friends.find(f=>[f.low_id,f.high_id].includes(row.id));return {...profile(row,row.id===user.id),...(row._distanceKm!==undefined?{distanceKm:row._distanceKm}:{}),following:following.includes(row.id),friendship:peer?(peer.status==='accepted'?'friends':peer.requester===user.id?'outgoing':'incoming'):'none',posts:0,followers:0,followingCount:0};};
  if(match){
   if(excluded.includes(match[1]))return json({error:'Không tìm thấy người dùng.'},404);
+  if(match[2]==='stats'){
+   const target=(await client.query('SELECT id FROM kinnect_core.users WHERE id=$1 AND suspended=0',[match[1]])).rows[0];
+   if(!target)return json({error:'Không tìm thấy người dùng.'},404);
+   const postsCount=(await client.query('SELECT COUNT(*)::int AS c FROM kinnect_core.feed_snapshot WHERE author_id=$1 AND hidden=0',[match[1]])).rows[0]?.c||0;
+   const followersCount=(await client.query('SELECT COUNT(*)::int AS c FROM kinnect_core.follows WHERE target=$1',[match[1]])).rows[0]?.c||0;
+   const followingCount=(await client.query('SELECT COUNT(*)::int AS c FROM kinnect_core.follows WHERE actor=$1',[match[1]])).rows[0]?.c||0;
+   return json({posts:postsCount,followers:followersCount,following:followingCount});
+  }
+  if(match[2]==='followers'||match[2]==='following'){
+   const joinCol=match[2]==='followers'?'f.actor':'f.target';
+   const whereCol=match[2]==='followers'?'f.target':'f.actor';
+   const list=(await client.query(`SELECT u.* FROM kinnect_core.follows f JOIN kinnect_core.users u ON u.id=${joinCol} WHERE ${whereCol}=$1 AND u.suspended=0 AND NOT(u.id=ANY($2::text[])) ORDER BY u.created DESC LIMIT 200`,[match[1],excluded])).rows;
+   return json({users:list.map(render)});
+  }
   const person=(await client.query('SELECT * FROM kinnect_core.users WHERE id=$1 AND suspended=0',[match[1]])).rows[0];
   return person?json({user:render(person)}):json({error:'Không tìm thấy người dùng.'},404);
  }
@@ -48,7 +138,27 @@ export async function basicDirectory({request,client,user,json}){
  let people=rows.filter(r=>r.id!==user.id&&(!q||[r.name,r.username].some(s=>String(s||'').toLowerCase().includes(q))));
  people=people.filter(r=>r.profile?.discoverable!==0&&r.profile?.discoverable!==false);
  if(url.searchParams.get('following')==='1')people=people.filter(r=>following.includes(r.id));
- if(url.searchParams.get('nearby')==='1')return json({error:'Tìm quanh đây cần máy chủ vị trí đang hoạt động.'},503);
+ if(url.searchParams.get('nearby')==='1'){
+  const myRow=rows.find(r=>r.id===user.id);
+  const myLat=Number(myRow?.profile?.latitude),myLng=Number(myRow?.profile?.longitude);
+  const radiusKm=Number(url.searchParams.get('radius')||0);
+  const hasMyCoords=Number.isFinite(myLat)&&Number.isFinite(myLng);
+  const distKm=(lat1,lng1,lat2,lng2)=>{
+   const toRad=d=>d*Math.PI/180,R=6371;
+   const dLat=toRad(lat2-lat1),dLng=toRad(lng2-lng1);
+   const a=Math.sin(dLat/2)**2+Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLng/2)**2;
+   return Math.round(2*R*Math.atan2(Math.sqrt(a),Math.sqrt(1-a))*10)/10;
+  };
+  people=people.filter(r=>r.profile?.show_distance!==0&&r.profile?.show_distance!==false);
+  if(hasMyCoords){
+   people=people.map(r=>{
+    const lat=Number(r.profile?.latitude),lng=Number(r.profile?.longitude);
+    if(Number.isFinite(lat)&&Number.isFinite(lng))return{...r,_distanceKm:distKm(myLat,myLng,lat,lng)};
+    return r;
+   }).filter(r=>!radiusKm||r._distanceKm===undefined||r._distanceKm<=radiusKm);
+   people.sort((a,b)=>(a._distanceKm??999999)-(b._distanceKm??999999));
+  }
+ }
  const ranges=[['age','age'],['Weight','weight'],['Height','height']];
  for(const[key,column]of ranges){const cap=key==='age'?'Age':key,min=Number(url.searchParams.get('min'+cap)||0),max=Number(url.searchParams.get('max'+cap)||0);if(min||max)people=people.filter(r=>{const p=render(r),v=Number(p[column]);return v>0&&(!min||v>=min)&&(!max||v<=max);});}
  for(const key of ['gender','orientation','communityRole','intent']){const val=url.searchParams.get(key);if(val)people=people.filter(r=>String(render(r)[key==='intent'?'lookingFor':key]||'')===val);}

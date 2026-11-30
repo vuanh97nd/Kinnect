@@ -14,7 +14,7 @@ final class PackagePurchase {
    long balance=source.equals("gifted")?giftedBal:paidBal,cost=p.optLong("priceCoins");
    if(balance<cost){pending.remove(a);Toast.makeText(a,I18n.t("Chưa đủ xu."),Toast.LENGTH_LONG).show();return;}
    final String nonce=java.util.UUID.randomUUID().toString();
-   Dialog confirmDialog=new Sheet(a).setTitle(p.optString("name")).setMessage(cost+" "+I18n.t("xu")+" · "+I18n.t(source.equals("gifted")?"Xu tặng":"Xu mua")+"\n"+p.optString("period")+"\n\n"+I18n.t("Có xác nhận trước khi trừ xu. Không tự gia hạn.")).setPositiveButton(I18n.t("Xác nhận mua"),(dialog,w)->{
+   Dialog confirmDialog=new Sheet(a).setTitle(I18n.t(p.optString("name"))).setMessage(cost+" "+I18n.t("xu")+" · "+I18n.t(source.equals("gifted")?"Xu tặng":"Xu mua")+"\n"+I18n.t(p.optString("period"))+"\n\n"+I18n.t("Có xác nhận trước khi trừ xu. Không tự gia hạn.")).setPositiveButton(I18n.t("Xác nhận mua"),(dialog,w)->{
     try{
      NativeApi.shared.call("POST","/api/store/packages/buy",new JSONObject().put("productId",p.optString("id")).put("priceCoins",cost).put("requestId",nonce).put("coinSource",source),null,(result,error,status)->{
       pending.remove(a);

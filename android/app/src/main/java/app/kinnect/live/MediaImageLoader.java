@@ -94,6 +94,18 @@ final class MediaImageLoader {
     return clean.contains("/avatar") || clean.contains("/cover");
   }
 
+  private static void applyBitmap(Activity activity, ImageView target, Bitmap bmp, boolean fromMemory) {
+    target.animate().cancel();
+    if (fromMemory || !UiMotion.enabled(activity)) {
+      target.setAlpha(1f);
+      target.setImageBitmap(bmp);
+    } else {
+      target.setAlpha(0f);
+      target.setImageBitmap(bmp);
+      target.animate().alpha(1f).setDuration(160).start();
+    }
+  }
+
   static void displayImage(
     final Activity activity,
     final NativeApi api,
@@ -110,9 +122,11 @@ final class MediaImageLoader {
 
     Bitmap mem = Holder.MEMORY_CACHE.get(key);
     if (mem != null && !mem.isRecycled()) {
-      target.setImageBitmap(mem);
+      applyBitmap(activity, target, mem, true);
       return;
     }
+    target.animate().cancel();
+    target.setAlpha(1f);
     target.setImageDrawable(null);
 
     final java.util.concurrent.atomic.AtomicBoolean networkApplied = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -128,7 +142,7 @@ final class MediaImageLoader {
           if (!activity.isDestroyed() && (stillValid == null || stillValid.isValid())
               && key.equals(target.getTag(TAG_MEDIA_KEY))
               && Long.valueOf(token).equals(target.getTag(TAG_MEDIA_TOKEN))) {
-            target.setImageBitmap(netBitmap);
+            applyBitmap(activity, target, netBitmap, false);
           }
         });
       });
@@ -151,7 +165,7 @@ final class MediaImageLoader {
                   && (stillValid == null || stillValid.isValid())
                   && key.equals(target.getTag(TAG_MEDIA_KEY))
                   && Long.valueOf(token).equals(target.getTag(TAG_MEDIA_TOKEN))) {
-                target.setImageBitmap(diskBitmap);
+                applyBitmap(activity, target, diskBitmap, false);
               }
             });
           }

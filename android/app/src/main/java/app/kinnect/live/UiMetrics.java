@@ -1,9 +1,14 @@
 package app.kinnect.live;
 
+import android.app.Activity;
 import android.content.Context;
+import android.os.Build;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsetsController;
 import android.widget.FrameLayout;
 
 /**
@@ -91,7 +96,12 @@ final class UiMetrics {
       return null;
     }
     int minPx = dpRaw(ctx, Math.max(TOUCH_TARGET_MIN, minDp));
-    FrameLayout wrapper = new FrameLayout(ctx);
+    FrameLayout wrapper = new FrameLayout(ctx) {
+      @Override
+      public boolean onInterceptTouchEvent(MotionEvent ev) {
+        return isClickable() || isLongClickable() || super.onInterceptTouchEvent(ev);
+      }
+    };
     wrapper.setMinimumWidth(minPx);
     wrapper.setMinimumHeight(minPx);
 
@@ -145,16 +155,59 @@ final class UiMetrics {
       });
       child.setClickable(false);
       child.setFocusable(false);
+      child.setDuplicateParentStateEnabled(true);
     }
     if (child.isLongClickable()) {
       wrapper.setLongClickable(true);
       wrapper.setOnLongClickListener(v -> child.isEnabled() && child.performLongClick());
       child.setLongClickable(false);
     }
+    if (Build.VERSION.SDK_INT >= 26) {
+      CharSequence tip = child.getTooltipText();
+      if (tip != null) {
+        wrapper.setTooltipText(tip);
+        child.setTooltipText(null);
+      }
+    }
     if (child.getContentDescription() != null && wrapper.getContentDescription() == null) {
       wrapper.setContentDescription(child.getContentDescription());
     }
 
     return wrapper;
+  }
+
+  /**
+   * Style system bar icon contrast cleanly across API 26-36 without invoking
+   * deprecated setStatusBarColor/setNavigationBarColor on Android 15+ (API 35+).
+   */
+  @SuppressWarnings("deprecation")
+  static void styleSystemBars(Activity activity, int statusColor, int navColor, boolean lightIcons) {
+    if (activity == null) {
+      return;
+    }
+    Window window = activity.getWindow();
+    if (window == null) {
+      return;
+    }
+    if (Build.VERSION.SDK_INT < 35) {
+      window.setStatusBarColor(statusColor);
+      window.setNavigationBarColor(navColor);
+    }
+    View decor = window.getDecorView();
+    if (decor == null) {
+      return;
+    }
+    if (Build.VERSION.SDK_INT >= 30) {
+      WindowInsetsController controller = window.getInsetsController();
+      if (controller != null) {
+        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        controller.setSystemBarsAppearance(lightIcons ? mask : 0, mask);
+      }
+    } else {
+      int flags = decor.getSystemUiVisibility();
+      int lightFlags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+      decor.setSystemUiVisibility(lightIcons ? (flags | lightFlags) : (flags & ~lightFlags));
+    }
   }
 }

@@ -78,7 +78,7 @@ final class EffectControls {
   static View panel(Context c, String tab, Target target, Runnable changed) {
     boolean dark = c instanceof MediaEditActivity || WebTheme.isDark(c);
     int ink = dark ? 0xfff3f0fa : 0xff1d1b20;
-    int soft = dark ? 0xff2b2930 : 0xfff3edf7;
+    int soft = dark ? 0xff261f45 : 0xfff3edf7;
     int activeColor = dark ? GCAM_AMBER : M3_BLUE;
     LinearLayout box = new LinearLayout(c);
     box.setOrientation(LinearLayout.VERTICAL);
@@ -101,11 +101,14 @@ final class EffectControls {
         boolean isSelected = item[0].equals(activePreset);
         View b = tile(c, item[1], null, item[2], ink, soft, isSelected, activeColor);
         b.setOnClickListener(v -> {
+          UiMotion.hapticTick(v);
           target.look(item[0]);
           changed.run();
           replacePanel(box, c, tab, target, changed);
         });
+        UiMotion.attachTactile(b, 0.96f, false);
         choices.addView(b, new LinearLayout.LayoutParams(dp(c, 68), -2));
+        UiMetrics.enforceMinTouchTarget(b, 48);
       }
       scroll.addView(choices);
       box.addView(scroll);
@@ -118,16 +121,16 @@ final class EffectControls {
         name.setText(I18n.t(item[1]));
         name.setTextColor(ink);
         name.setTextSize(12);
-        name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        name.setTypeface(ApprovedTypography.medium(c));
         line.addView(name, new LinearLayout.LayoutParams(dp(c, 78), -2));
 
-        final TextView valBadge = new KinnectText(c);
+        final TextView valBadge = KinnectText.tabular(new KinnectText(c));
         int cur = Math.round(target.value(item[0]) * 100);
         valBadge.setText(String.valueOf(cur));
         valBadge.setTextColor(activeColor);
         valBadge.setTextSize(11.5f);
         valBadge.setGravity(Gravity.END);
-        valBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        valBadge.setTypeface(ApprovedTypography.font(c, Typeface.BOLD));
 
         SeekBar slider = new SeekBar(c);
         slider.setMax(100);
@@ -144,7 +147,8 @@ final class EffectControls {
           public void onStartTrackingTouch(SeekBar s) { target.beginEdit(); }
           public void onStopTrackingTouch(SeekBar s) {}
         });
-        line.addView(slider, new LinearLayout.LayoutParams(0, dp(c, 36), 1));
+        line.addView(slider, new LinearLayout.LayoutParams(0, UiMetrics.dpRaw(c, 48), 1));
+        UiMetrics.enforceMinTouchTarget(slider, 48);
         line.addView(valBadge, new LinearLayout.LayoutParams(dp(c, 28), -2));
         box.addView(line);
       }
@@ -161,12 +165,15 @@ final class EffectControls {
         boolean selected = (tab.equals("filter") ? target.filter() : target.sticker()).equals(item[0]);
         View b = tile(c, tab.equals("filter") ? null : item[0].equals("none") ? "none" : "fx_" + item[0], tab.equals("filter") ? item[0] : null, item[1], ink, soft, selected, activeColor);
         b.setOnClickListener(v -> {
+          UiMotion.hapticTick(v);
           if (tab.equals("filter")) target.filter(item[0]);
           else target.sticker(item[0]);
           changed.run();
           replacePanel(box, c, tab, target, changed);
         });
+        UiMotion.attachTactile(b, 0.96f, false);
         row.addView(b, new LinearLayout.LayoutParams(0, -2, 1));
+        UiMetrics.enforceMinTouchTarget(b, 48);
       }
       int rem = catalog.length % columns;
       if (rem != 0 && row != null) {
@@ -208,7 +215,7 @@ final class EffectControls {
       image.setScaleType(ImageView.ScaleType.CENTER_CROP);
       image.setClipToOutline(true);
       GradientDrawable clip = new GradientDrawable();
-      clip.setCornerRadius(dp(c, 14));
+      clip.setCornerRadius(dp(c, 12));
       image.setBackground(clip);
       frame.addView(image, new FrameLayout.LayoutParams(-1, -1));
     } else {
@@ -224,7 +231,7 @@ final class EffectControls {
     label.setGravity(Gravity.CENTER);
     label.setSingleLine(true);
     label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-    label.setTypeface(Typeface.create("sans-serif-medium", selected ? Typeface.BOLD : Typeface.NORMAL));
+    label.setTypeface(selected ? ApprovedTypography.font(c, Typeface.BOLD) : ApprovedTypography.medium(c));
     label.setPadding(0, dp(c, 5), 0, 0);
     t.addView(label, new LinearLayout.LayoutParams(-1, -2));
     return t;

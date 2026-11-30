@@ -42,7 +42,7 @@ export async function notificationRoute({request,client,env,user,json}){
     ORDER BY m.created_at DESC,m.id DESC LIMIT 1) body FROM json_each(?) n`).bind(user.id,user.id,JSON.stringify(metadata)).all()).results;
   const preferences=(await env.CHAT_DB.prepare(`SELECT c.id,c.kind,p.muted,c.direct_pair FROM chat_preferences p JOIN chat_conversations c ON c.id=p.conversation_id WHERE p.user_id=?`).bind(user.id).all()).results;
   const pending=Number((await client.query("SELECT COUNT(*) n FROM kinnect_core.friendships WHERE (low_id=$1 OR high_id=$1) AND requester<>$1 AND status='pending'",[user.id])).rows[0].n);
-  return json({friendRequestsPending:pending,notifications:notifications.map(n=>{const p=preferences.find(p=>p.kind==='group'?p.id===n.ref:matchesDirectPair(p.direct_pair,n.actor));const body=previews.find(x=>x.notification_id===n.id)?.body||'';return{...n,created:Number(n.created),actor:profile(actors.get(n.actor)),preview:body.startsWith('{')?'':body.replace(/\s+/g,' ').slice(0,160),commentId:null,muted:!!p?.muted};})});
+  return json({friendRequestsPending:pending>0,friendRequestsCount:pending,notifications:notifications.map(n=>{const p=preferences.find(p=>p.kind==='group'?p.id===n.ref:matchesDirectPair(p.direct_pair,n.actor));const body=previews.find(x=>x.notification_id===n.id)?.body||'';return{...n,created:Number(n.created),actor:profile(actors.get(n.actor)),preview:body.startsWith('{')?'':body.replace(/\s+/g,' ').slice(0,160),commentId:null,muted:!!p?.muted};})});
  }
  if(request.method==='POST'){
   const raw=await request.text();if(raw.length>8192)return json({error:'Dữ liệu quá lớn.'},413);let b;try{b=JSON.parse(raw);}catch{return json({error:'JSON không hợp lệ.'},400);}

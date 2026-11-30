@@ -92,9 +92,38 @@ public class MainActivity extends Activity {
 
   private final CallPlaybackGate mediaCallGate = new CallPlaybackGate();
   private boolean mediaCallBlocked, mediaCallListening;
-  private final NativeSocket.Events mediaCallEvents=new NativeSocket.Events(){public void event(JSONObject event){String type=event.optString("type");if(type.equals("ai-stream")){receiveAIStream(event);return;}if(type.equals("notifications-changed")||type.equals("conversations-changed")){handler.post(()->{if(stopped||isFinishing()||isDestroyed())return;if(aiChatReload!=null&&aiChatList!=null&&aiChatList.isAttachedToWindow()){aiChatReload.run();}else if("inbox".equals(tab)&&currentPage!=null){currentPage.run();}});return;}mediaCallGate.update(type,event.optString("callId"));mediaCallBlocked=mediaCallGate.blocked();if(mediaCallBlocked)pauseForCall();}
+  private final NativeSocket.Events mediaCallEvents = new NativeSocket.Events() {
+    public void event(JSONObject event) {
+      String type = event.optString("type");
+      if (type.equals("ai-stream")) {
+        receiveAIStream(event);
+        return;
+      }
+      if (type.equals("notifications-changed") || type.equals("conversations-changed")) {
+        handler.post(() -> {
+          if (stopped || isFinishing() || isDestroyed())
+            return;
+          if (aiChatReload != null && aiChatList != null && aiChatList.isAttachedToWindow()) {
+            aiChatReload.run();
+          } else if ("inbox".equals(tab) && currentPage != null) {
+            currentPage.run();
+          }
+        });
+        return;
+      }
+      mediaCallGate.update(type, event.optString("callId"));
+      mediaCallBlocked = mediaCallGate.blocked();
+      if (mediaCallBlocked)
+        pauseForCall();
+    }
 
-  public void closed(){aiDrafts.clear();paintAIStream();mediaCallGate.clear();mediaCallBlocked=false;}};
+    public void closed() {
+      aiDrafts.clear();
+      paintAIStream();
+      mediaCallGate.clear();
+      mediaCallBlocked = false;
+    }
+  };
 
   private void pauseForCall() {
     if (shortVideo != null)
@@ -271,7 +300,7 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
     }
-    if(isDebug && intent.getBooleanExtra("ui_review_fixture",false)) {
+    if (isDebug && intent.getBooleanExtra("ui_review_fixture", false)) {
       if (intent.getBooleanExtra("reset_fixture_state", false))
         NativeApi.resetFixtureState(this);
       NativeApi.enableFixture(this, true);
@@ -463,7 +492,8 @@ public class MainActivity extends Activity {
             startActivity(new Intent(this, LiveActivity.class).putExtra("fixture_joined_room", true));
           } else if (destination.equals("live_gifts_drawer")) {
             startActivity(
-                new Intent(this, LiveActivity.class).putExtra("fixture_joined_room", true).putExtra("show_gifts", true));
+                new Intent(this, LiveActivity.class).putExtra("fixture_joined_room", true).putExtra("show_gifts",
+                    true));
           } else if (destination.equals("call_incoming")) {
             try {
               KinnectService.pendingIncoming = new JSONObject(
@@ -595,11 +625,14 @@ public class MainActivity extends Activity {
         && api.pinnedDebugLoopbackOrigin() != null) {
       clearClientSessionCaches();
     }
-    getWindow().setStatusBarColor(CARD);
-    getWindow().setNavigationBarColor(CARD);
-    getWindow().getDecorView().setSystemUiVisibility(
-        WebTheme.isDark(this) ? 0 : (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR));
-    splash();
+    UiMetrics.styleSystemBars(this, CARD, CARD, !WebTheme.isDark(this));
+    android.content.SharedPreferences settingsPrefs = getSharedPreferences("kinnect_settings", 0);
+    final String reopenScreen = settingsPrefs.getString("reopen_screen", "");
+    if (!reopenScreen.isEmpty()) {
+      settingsPrefs.edit().remove("reopen_screen").apply();
+    } else {
+      splash();
+    }
     if (isDebug && getIntent() != null && getIntent().getBooleanExtra("ui_review_fixture", false)) {
       if (getIntent().getBooleanExtra("reset_fixture_state", false)) {
         NativeApi.resetFixtureState(this);
@@ -608,6 +641,9 @@ public class MainActivity extends Activity {
       try {
         me = NativeApi.shared.fixtureUser(this);
         onUserSignedIn(me);
+        if (!reopenScreen.isEmpty()) {
+          restoreReopenScreen(reopenScreen);
+        }
         handleExtras(getIntent());
         return;
       } catch (Exception ignored) {
@@ -619,6 +655,34 @@ public class MainActivity extends Activity {
     if (hasSession) {
       if (api.pinnedDebugLoopbackOrigin() == null)
         KinnectService.start(this);
+      if (!reopenScreen.isEmpty()) {
+        JSONObject cachedMe = api.cachedGet("/api/me");
+        JSONObject cachedUser = cachedMe == null ? null : cachedMe.optJSONObject("user");
+        final boolean restoredFromCache = cachedUser != null;
+        if (restoredFromCache) {
+          onUserSignedIn(cachedUser);
+          restoreReopenScreen(reopenScreen);
+        } else {
+          shell("", false);
+          content.addView(loadingState(I18n.t("Đang tải…")));
+        }
+        api.call("GET", "/api/me", null, (data, error, status) -> {
+          if (isDestroyed() || isFinishing())
+            return;
+          JSONObject user = data == null ? null : data.optJSONObject("user");
+          if (error == null && user != null) {
+            onUserSignedIn(user);
+            if (!restoredFromCache) {
+              restoreReopenScreen(reopenScreen);
+            }
+          } else if (status == 401 || status == 403) {
+            handleUnauthorized();
+          } else if (!restoredFromCache) {
+            coldStartRetry(error);
+          }
+        });
+        return;
+      }
       api.call("GET", "/api/me", null, (data, error, status) -> {
         if (isDestroyed())
           return;
@@ -631,8 +695,20 @@ public class MainActivity extends Activity {
             onUserSignedIn(user);
             navigate("feed");
             handleExtras(getIntent());
-          } else
-            auth(false);
+          } else if (status == 401 || status == 403) {
+            handleUnauthorized();
+          } else {
+            JSONObject cachedMe = api.cachedGet("/api/me");
+            JSONObject cachedUser = cachedMe == null ? null : cachedMe.optJSONObject("user");
+            if (cachedUser != null) {
+              onUserSignedIn(cachedUser);
+              navigate("feed");
+              handleExtras(getIntent());
+              say(I18n.t("Đang xem nội dung đã lưu trên máy."));
+            } else {
+              coldStartRetry(error);
+            }
+          }
           handleLink(getIntent());
         }, wait);
       });
@@ -650,6 +726,43 @@ public class MainActivity extends Activity {
     }
   }
 
+  private void restoreReopenScreen(String key) {
+    if ("appearance".equals(key)) {
+      appearanceScreen();
+    } else if ("settings".equals(key)) {
+      settings();
+    } else {
+      navigate("feed");
+    }
+  }
+
+  private void coldStartRetry(String error) {
+    shell("", false);
+    String detail = error != null && !error.trim().isEmpty()
+        ? error
+        : I18n.t("Máy chủ đang tạm gián đoạn. Vui lòng thử lại sau.");
+    content.addView(emptyBlock("refresh_cw", I18n.t("Không kết nối được máy chủ"), detail));
+    content.addView(primary(I18n.t("Thử lại"), () -> {
+      splash();
+      api.call("GET", "/api/me", null, (data, err, status) -> {
+        if (isDestroyed() || isFinishing())
+          return;
+        JSONObject user = data == null ? null : data.optJSONObject("user");
+        if (err == null && user != null) {
+          onUserSignedIn(user);
+          navigate("feed");
+          handleExtras(getIntent());
+        } else if (status == 401 || status == 403) {
+          handleUnauthorized();
+        } else {
+          coldStartRetry(err);
+        }
+      });
+    }));
+    content.addView(button(I18n.t("Đăng nhập"), () -> auth(false)));
+    say(detail);
+  }
+
   private void splash() {
     if (splashAnimator != null) {
       splashAnimator.cancel();
@@ -657,14 +770,17 @@ public class MainActivity extends Activity {
     }
     float density = getResources().getDisplayMetrics().density;
     int logoPx = Math.round(96f * density);
+    int stagePx = Math.round(204f * density);
     final float logoRadius = 22f * density;
-    int gapPx = Math.round(18f * density);
+    int gapPx = Math.round(14f * density);
     int ringPx = Math.round(22f * density);
     int ringStroke = Math.max(2, Math.round(2.5f * density));
+    int haloStroke = Math.max(1, Math.round(1.25f * density));
     int ringsWidth = Math.round(96f * density);
     int ringsHeight = Math.round(36f * density);
     float spread = 9f * density;
     float overlap = 5f * density;
+    boolean animate = UiMotion.enabled(this);
 
     FrameLayout s = new FrameLayout(this);
     s.setClipChildren(false);
@@ -676,6 +792,25 @@ public class MainActivity extends Activity {
     c.setClipChildren(false);
     c.setClipToPadding(false);
 
+    FrameLayout logoStage = new FrameLayout(this);
+    logoStage.setClipChildren(false);
+    logoStage.setClipToPadding(false);
+    int[] haloDp = { 204, 168, 132 };
+    int[] haloAlpha = WebTheme.isDark(this) ? new int[] { 0x16, 0x24, 0x36 } : new int[] { 0x12, 0x1e, 0x2c };
+    View[] haloViews = new View[haloDp.length];
+    for (int hi = 0; hi < haloDp.length; hi++) {
+      View halo = new View(this);
+      GradientDrawable hd = new GradientDrawable();
+      hd.setShape(GradientDrawable.OVAL);
+      int rgb = ACCENT_TEXT & 0x00ffffff;
+      hd.setColor(((haloAlpha[hi] / 3) << 24) | rgb);
+      hd.setStroke(haloStroke, (haloAlpha[hi] << 24) | rgb);
+      halo.setBackground(hd);
+      int hpSize = Math.round(haloDp[hi] * density);
+      logoStage.addView(halo, new FrameLayout.LayoutParams(hpSize, hpSize, Gravity.CENTER));
+      haloViews[hi] = halo;
+    }
+
     ImageView logo = new ImageView(this);
     logo.setImageResource(getResources().getIdentifier("kinnect_logo", "drawable", getPackageName()));
     logo.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -686,20 +821,20 @@ public class MainActivity extends Activity {
         outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), logoRadius);
       }
     });
-    LinearLayout.LayoutParams logoLp = new LinearLayout.LayoutParams(logoPx, logoPx);
-    logoLp.gravity = Gravity.CENTER_HORIZONTAL;
-    c.addView(logo, logoLp);
+    logoStage.addView(logo, new FrameLayout.LayoutParams(logoPx, logoPx, Gravity.CENTER));
+    LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(stagePx, stagePx);
+    stageLp.gravity = Gravity.CENTER_HORIZONTAL;
+    c.addView(logoStage, stageLp);
 
     TextView name = label("Kinnect", 26, ACCENT_TEXT);
     name.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 30f);
-    name.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-    name.setIncludeFontPadding(false);
+    name.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     name.setSingleLine(true);
     name.setGravity(Gravity.CENTER);
     LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT,
         LinearLayout.LayoutParams.WRAP_CONTENT);
     nameLp.gravity = Gravity.CENTER_HORIZONTAL;
-    nameLp.topMargin = gapPx;
+    nameLp.topMargin = Math.round(4f * density);
     c.addView(name, nameLp);
 
     FrameLayout rings = new FrameLayout(this);
@@ -707,7 +842,6 @@ public class MainActivity extends Activity {
     rings.setClipToPadding(false);
     View[] ringViews = new View[2];
     int[] ringColors = { ACCENT_TEXT, 0xffed45aa };
-    boolean animate = android.animation.ValueAnimator.areAnimatorsEnabled();
     for (int i = 0; i < 2; i++) {
       View ring = new View(this);
       GradientDrawable outline = new GradientDrawable();
@@ -729,8 +863,7 @@ public class MainActivity extends Activity {
     s.addView(c, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,
         FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
     setContentView(s);
-    getWindow().setStatusBarColor(BG);
-    getWindow().setNavigationBarColor(BG);
+    UiMetrics.styleSystemBars(this, BG, BG, !WebTheme.isDark(this));
 
     if (animate) {
       android.view.animation.Interpolator ease = new android.view.animation.AccelerateDecelerateInterpolator();
@@ -740,15 +873,19 @@ public class MainActivity extends Activity {
           View.TRANSLATION_X, -spread, -overlap);
       android.animation.ObjectAnimator move1 = android.animation.ObjectAnimator.ofFloat(ringViews[1],
           View.TRANSLATION_X, spread, overlap);
+      android.animation.ObjectAnimator haloPulseX = android.animation.ObjectAnimator.ofFloat(haloViews[0],
+          View.SCALE_X, 0.96f, 1.04f);
+      android.animation.ObjectAnimator haloPulseY = android.animation.ObjectAnimator.ofFloat(haloViews[0],
+          View.SCALE_Y, 0.96f, 1.04f);
       for (android.animation.ObjectAnimator anim : new android.animation.ObjectAnimator[] { pulseX, pulseY, move0,
-          move1 }) {
-        anim.setDuration(600);
+          move1, haloPulseX, haloPulseY }) {
+        anim.setDuration(750);
         anim.setInterpolator(ease);
         anim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
         anim.setRepeatMode(android.animation.ValueAnimator.REVERSE);
       }
       splashAnimator = new android.animation.AnimatorSet();
-      splashAnimator.playTogether(pulseX, pulseY, move0, move1);
+      splashAnimator.playTogether(pulseX, pulseY, move0, move1, haloPulseX, haloPulseY);
       splashAnimator.start();
     }
   }
@@ -819,12 +956,11 @@ public class MainActivity extends Activity {
     v.setText(decodeEntities(text));
     v.setTextColor(color);
     v.setTextSize(size);
-    v.setIncludeFontPadding(false);
-    v.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+    v.setTypeface(ApprovedTypography.font(this, Typeface.NORMAL));
     if (size <= 16)
-      v.setLineSpacing(dp(3), 1f);
+      v.setLineSpacing(0f, 1.2f);
     v.setLetterSpacing(size >= 20 ? -0.01f : 0f);
-    v.setPadding(0, dp(5), 0, dp(5));
+    v.setPadding(0, dp(4), 0, dp(4));
     return v;
   }
 
@@ -847,7 +983,6 @@ public class MainActivity extends Activity {
     b.setText(text);
     b.setTextColor(TEXT);
     b.setTextSize(WebDesign.LABEL);
-    b.setIncludeFontPadding(false);
     b.setGravity(Gravity.CENTER);
     b.setMinHeight(min48);
     b.setMinimumHeight(min48);
@@ -855,7 +990,6 @@ public class MainActivity extends Activity {
     b.setAllCaps(false);
     b.setStateListAnimator(null);
     b.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
-    b.setTextSize(14);
     GradientDrawable tonal = background(SOFT, 99); // Nút dạng Pill theo M3
     b.setBackground(new android.graphics.drawable.RippleDrawable(
         android.content.res.ColorStateList.valueOf((ACCENT & 0x00ffffff) | 0x28000000),
@@ -865,6 +999,7 @@ public class MainActivity extends Activity {
     p.setMargins(0, dp(6), 0, dp(4));
     b.setLayoutParams(p);
     b.setOnClickListener(v -> action.run());
+    tactile(b);
     UiMetrics.enforceMinTouchTarget(b, 48);
     return b;
   }
@@ -901,18 +1036,7 @@ public class MainActivity extends Activity {
    * Phản hồi chạm nhẹ (scale) cho CTA/nút hành động — không chặn sự kiện click.
    */
   private void tactile(View v) {
-    v.setOnTouchListener((view, event) -> {
-      switch (event.getActionMasked()) {
-        case android.view.MotionEvent.ACTION_DOWN:
-          view.animate().scaleX(0.96f).scaleY(0.96f).setDuration(WebDesign.MOTION_FAST).start();
-          break;
-        case android.view.MotionEvent.ACTION_UP:
-        case android.view.MotionEvent.ACTION_CANCEL:
-          view.animate().scaleX(1f).scaleY(1f).setDuration(WebDesign.MOTION_BASE).start();
-          break;
-      }
-      return false;
-    });
+    UiMotion.attachTactile(v, 0.97f, true);
   }
 
   private EditText input(
@@ -926,7 +1050,7 @@ public class MainActivity extends Activity {
     v.setText(value);
     v.setTextColor(TEXT);
     v.setHintTextColor(MUTED);
-    v.setTextSize(15);
+    v.setTextSize(14);
     v.setSingleLine(!multiline);
     v.setPadding(dp(16), dp(16), dp(16), dp(16)); // Tăng padding
     GradientDrawable idle = background(CARD, 16); // M3 góc rộng hơn
@@ -939,8 +1063,7 @@ public class MainActivity extends Activity {
     v.setBackground(states);
     LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
         -1,
-        multiline ? dp(112) : Math.max(dp(56), UiMetrics.dpRaw(this, 48))
-    );
+        multiline ? dp(112) : Math.max(dp(56), UiMetrics.dpRaw(this, 48)));
     p.setMargins(0, dp(8), 0, dp(12));
     parent.addView(v, p);
     UiMetrics.enforceMinTouchTarget(v, 48);
@@ -971,7 +1094,14 @@ public class MainActivity extends Activity {
   private String pendingDownload = "";
   private long noticeWatermark = System.currentTimeMillis();
   private final Handler notificationHandler = new Handler(Looper.getMainLooper());
-  private final Runnable notificationPoll=new Runnable(){public void run(){if(!stopped){refreshBadges();notificationHandler.postDelayed(this,20000);}}};
+  private final Runnable notificationPoll = new Runnable() {
+    public void run() {
+      if (!stopped) {
+        refreshBadges();
+        notificationHandler.postDelayed(this, 20000);
+      }
+    }
+  };
 
   private void installChatKeyboard(EditText input, ScrollView messages) {
     input.setTag("chat-compose");
@@ -1078,38 +1208,38 @@ public class MainActivity extends Activity {
       return insets;
     });
     setContentView(root);
-    root.setAlpha(0f);
-    root.setTranslationY(dp(10));
-    root.setTranslationX(dp(navBack != 0 ? -14 : 0));
-    root.animate().alpha(1f).translationY(0f).translationX(0f).setDuration(WebDesign.MOTION_BASE)
-        .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    if (UiMotion.enabled(this)) {
+      root.setAlpha(0f);
+      root.setTranslationY(dp(10));
+      root.setTranslationX(dp(navBack != 0 ? -14 : 0));
+      root.animate().alpha(1f).translationY(0f).translationX(0f).setDuration(WebDesign.MOTION_BASE)
+          .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    }
     navBack = 0;
-    getWindow().setStatusBarColor(CARD);
-    getWindow().setNavigationBarColor(CARD);
-    getWindow().getDecorView().setSystemUiVisibility(
-        WebTheme.isDark(this) ? 0 : (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR));
-    // Thanh trên giống web: logo · Live · Tin nhắn · Thông báo · tài khoản
+    UiMetrics.styleSystemBars(this, CARD, CARD, !WebTheme.isDark(this));
+    // Thanh trên gọn thoáng (<= 3 hành động phụ chuẩn flagship): Tin nhắn · Thông
+    // báo · Tài khoản
     toolbar = row();
-    toolbar.setPadding(dp(14), 0, dp(8), 0); // Thu nhỏ lề phải, dịch cụm biểu tượng sang phải
+    toolbar.setPadding(dp(14), 0, dp(6), 0);
     toolbar.setBackgroundColor(CARD);
-    toolbar.setElevation(dp(2)); // Drop shadow nhẹ ở Top App Bar
+    toolbar.setElevation(dp(2));
     ImageView logo = new ImageView(this);
     logo.setImageResource(getResources().getIdentifier("kinnect_logo", "drawable", getPackageName()));
     logo.setClipToOutline(true);
     logo.setBackground(background(CARD, 12));
-    toolbar.addView(logo, new LinearLayout.LayoutParams(dp(40), dp(40))); // Logo to hơn
+    toolbar.addView(logo, new LinearLayout.LayoutParams(dp(40), dp(40)));
     toolbar.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
     int raw48 = UiMetrics.dpRaw(this, 48);
+    int raw64 = UiMetrics.dpRaw(this, 64);
     if (me != null && navigation) {
       toolbar.addView(
           topIcon("bell", I18n.t("Thông báo"), "bell".equals(headerActive), this::toggleNotifications, "bell"));
-      toolbar.addView(topIcon("store", I18n.t("Cửa hàng"), "store".equals(headerActive), this::toggleStore, null));
       toolbar.addView(topIcon("users_round", I18n.t("Bạn bè"), "friends".equals(headerActive), () -> {
         if ("friends".equals(headerActive)) {
           headerActive = "";
-          navigate(tab.isEmpty() ? "feed" : tab);
+          navigate("feed");
         } else {
-          friendsScreen(friendsCount > 0 ? "incoming" : "friends");
+          navigate("friends");
         }
       }, "friends"));
       toolbar.addView(topIcon("message_square", I18n.t("Tin nhắn"), "inbox".equals(headerActive), () -> {
@@ -1122,7 +1252,8 @@ public class MainActivity extends Activity {
       }, "inbox"));
       FrameLayout meHolder = new FrameLayout(this);
       boolean meActive = "account".equals(headerActive);
-      meHolder.setBackground(pressable(meActive ? PRIMARY_SOFT : CARD, 99));
+      FrameLayout meVisual = new FrameLayout(this);
+      meVisual.setBackground(pressable(meActive ? PRIMARY_SOFT : CARD, 99));
       ImageView meButton = new ImageView(this);
       meButton.setScaleType(ImageView.ScaleType.CENTER_CROP);
       GradientDrawable round = new GradientDrawable();
@@ -1136,9 +1267,11 @@ public class MainActivity extends Activity {
       meButton.setImageBitmap(initials(me, dp(40)));
       toolbarAvatar = meButton;
       loadAvatarInto(me, meButton);
-      meHolder.addView(meButton, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+      meVisual.addView(meButton, new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
+      meHolder.addView(meVisual, new FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER));
       meHolder.setContentDescription(I18n.t("Tài khoản"));
       meHolder.setOnClickListener(v -> meMenu());
+      tactile(meHolder);
       LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(raw48, raw48);
       toolbar.addView(meHolder, mp);
       UiMetrics.enforceMinTouchTarget(meHolder, 48);
@@ -1165,6 +1298,7 @@ public class MainActivity extends Activity {
     notice.setVisibility(View.GONE);
     root.addView(notice);
     PullRefreshScrollView scroll = new PullRefreshScrollView(this);
+    scroll.setClipToPadding(false);
     scroll.setRefreshListener(new PullRefreshScrollView.Listener() {
       public boolean enabled() {
         return feedRefresh != null || peopleRefresh != null;
@@ -1190,7 +1324,7 @@ public class MainActivity extends Activity {
     headActions = null;
     if (navigation && me != null && !title.isEmpty()) {
       LinearLayout head = row();
-      TextView heading = label(title, 17, TEXT);
+      TextView heading = label(title, WebDesign.TITLE, TEXT);
       heading.setTypeface(null, Typeface.BOLD);
       head.addView(heading, new LinearLayout.LayoutParams(0, -2, 1));
       headActions = row();
@@ -1205,7 +1339,7 @@ public class MainActivity extends Activity {
       root.addView(top, new LinearLayout.LayoutParams(-1, 1));
       bottom = row();
       bottom.setBackgroundColor(CARD);
-      bottom.setPadding(dp(4), dp(2), dp(4), dp(2));
+      bottom.setPadding(dp(4), 0, dp(4), 0);
       String[][] items = { { "feed", "house", "Bảng tin" }, { "discover", "compass", "Khám phá" },
           { "create", "plus", "Tạo" }, { "shorts", "clapperboard", "Video" }, { "live", "radio", "Live" } };
       for (final String[] it : items) {
@@ -1225,7 +1359,7 @@ public class MainActivity extends Activity {
           FrameLayout plusWrap = UiMetrics.wrapMinTouchTarget(this, plus, 48);
           tactile(plusWrap);
           holder.addView(plusWrap, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
-          bottom.addView(holder, new LinearLayout.LayoutParams(0, Math.max(dp(64), raw48), 1));
+          bottom.addView(holder, new LinearLayout.LayoutParams(0, raw64, 1));
           continue;
         }
         boolean active = headerActive.isEmpty() && tab.equals(it[0]);
@@ -1235,16 +1369,16 @@ public class MainActivity extends Activity {
         if (active)
           pill.setBackground(background(PRIMARY_SOFT, 99)); // Dạng pill chuẩn Pixel
         pill.addView(icon(it[1], 24, active ? ACCENT_TEXT : MUTED),
-            new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER)); // Tăng size icon cho dễ nhìn
+            new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
         b.addView(pill, new LinearLayout.LayoutParams(dp(64), dp(32)));
         TextView t = label(I18n.t(it[2]), 12, active ? ACCENT_TEXT : MUTED);
-        t.setPadding(dp(2), dp(4), dp(2), 0);
+        t.setPadding(dp(2), dp(3), dp(2), 0);
         t.setGravity(Gravity.CENTER);
         t.setSingleLine(true);
         t.setMaxLines(1);
+        t.setTypeface(active ? ApprovedTypography.font(this, Typeface.BOLD) : ApprovedTypography.medium(this));
         t.setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        t.setTypeface(Typeface.create("sans-serif-medium", active ? Typeface.BOLD : Typeface.NORMAL));
         b.addView(t, new LinearLayout.LayoutParams(-1, -2));
         b.setContentDescription(I18n.t(it[2]));
         b.setSelected(active);
@@ -1252,7 +1386,8 @@ public class MainActivity extends Activity {
         b.setTooltipText(I18n.t(it[2]));
         b.setBackground(pressable(CARD, 16));
         b.setOnClickListener(v -> selectNavigation(it[0]));
-        bottom.addView(b, new LinearLayout.LayoutParams(0, Math.max(dp(68), raw48), 1));
+        tactile(b);
+        bottom.addView(b, new LinearLayout.LayoutParams(0, raw64, 1));
         UiMetrics.enforceMinTouchTarget(b, 48);
       }
       root.addView(bottom);
@@ -1265,12 +1400,20 @@ public class MainActivity extends Activity {
     if (root == null || toolbar == null || toolbar.getParent() != root)
       return;
     boolean compact = root.getWidth() > root.getHeight();
+    int headerHeight = UiMetrics.dpRaw(this, compact ? 48 : UiMetrics.HEADER_HEIGHT);
     if (toolbar.getVisibility() == View.VISIBLE) {
       ViewGroup.LayoutParams hp = toolbar.getLayoutParams();
-      int headerHeight = UiMetrics.dpRaw(this, compact ? 48 : UiMetrics.HEADER_HEIGHT);
       if (hp.height != headerHeight) {
         hp.height = headerHeight;
         toolbar.setLayoutParams(hp);
+      }
+    }
+    View subHeader = root.findViewWithTag("sub_header");
+    if (subHeader != null && subHeader.getVisibility() == View.VISIBLE) {
+      ViewGroup.LayoutParams shp = subHeader.getLayoutParams();
+      if (shp != null && shp.height != headerHeight) {
+        shp.height = headerHeight;
+        subHeader.setLayoutParams(shp);
       }
     }
     int available = root.getWidth() - root.getPaddingLeft() - root.getPaddingRight();
@@ -1290,7 +1433,7 @@ public class MainActivity extends Activity {
     for (int i = 0; i < bottom.getChildCount(); i++) {
       View child = bottom.getChildAt(i);
       ViewGroup.LayoutParams lp = child.getLayoutParams();
-      int height = compact ? UiMetrics.dpRaw(this, 48) : Math.max(dp(68), UiMetrics.dpRaw(this, 48));
+      int height = UiMetrics.dpRaw(this, compact ? 48 : 64);
       if (lp.height != height) {
         lp.height = height;
         child.setLayoutParams(lp);
@@ -1302,7 +1445,7 @@ public class MainActivity extends Activity {
           cell.setOrientation(orientation);
         if (cell.getChildCount() > 1 && cell.getChildAt(1) instanceof TextView) {
           TextView caption = (TextView) cell.getChildAt(1);
-          caption.setPadding(compact ? dp(4) : dp(2), compact ? 0 : dp(4), compact ? dp(2) : dp(2), 0);
+          caption.setPadding(compact ? dp(4) : dp(2), compact ? 0 : dp(3), compact ? dp(2) : dp(2), 0);
           caption.setGravity(compact ? Gravity.START | Gravity.CENTER_VERTICAL : Gravity.CENTER);
           LinearLayout.LayoutParams capLp = (LinearLayout.LayoutParams) caption.getLayoutParams();
           int targetCapW = compact ? 0 : -1;
@@ -1338,17 +1481,19 @@ public class MainActivity extends Activity {
   private FrameLayout topIcon(String name, String label, boolean active, Runnable action, String badgeKey) {
     int raw48 = UiMetrics.dpRaw(this, 48);
     FrameLayout f = new FrameLayout(this);
-    ImageView i = icon(name, 22, active ? ACCENT_TEXT : TEXT);
-    f.addView(i, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
-    f.setBackground(pressable(active ? PRIMARY_SOFT : CARD, 99));
+    FrameLayout visual = new FrameLayout(this);
+    visual.setBackground(pressable(active ? PRIMARY_SOFT : CARD, 99));
+    ImageView i = icon(name, 21, active ? ACCENT_TEXT : TEXT);
+    visual.addView(i, new FrameLayout.LayoutParams(dp(21), dp(21), Gravity.CENTER));
+    f.addView(visual, new FrameLayout.LayoutParams(dp(38), dp(38), Gravity.CENTER));
     if (badgeKey != null) {
-      TextView badge = label("", 1, WHITE);
+      TextView badge = KinnectText.tabular(label("", 1, WHITE));
       GradientDrawable bd = background(WebDesign.DANGER[WebTheme.isDark(this) ? 1 : 0], 99);
       bd.setStroke(dp(2), CARD);
       badge.setBackground(bd);
       badge.setVisibility(View.GONE);
       FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(dp(10), dp(10), Gravity.TOP | Gravity.END);
-      bp.setMargins(0, dp(6), dp(6), 0);
+      bp.setMargins(0, dp(8), dp(8), 0);
       f.addView(badge, bp);
       if (badgeKey.equals("inbox"))
         inboxBadge = badge;
@@ -1360,7 +1505,9 @@ public class MainActivity extends Activity {
     }
     f.setContentDescription(label);
     f.setOnClickListener(v -> action.run());
-    f.setLayoutParams(new LinearLayout.LayoutParams(raw48, raw48));
+    tactile(f);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(raw48, raw48);
+    f.setLayoutParams(lp);
     UiMetrics.enforceMinTouchTarget(f, 48);
     return f;
   }
@@ -1428,7 +1575,11 @@ public class MainActivity extends Activity {
     });
   }
 
-  private final android.util.LruCache<String, Bitmap> avatarCache=new android.util.LruCache<String,Bitmap>(4096){protected int sizeOf(String key,Bitmap value){return Math.max(1,value.getAllocationByteCount()/1024);}};
+  private final android.util.LruCache<String, Bitmap> avatarCache = new android.util.LruCache<String, Bitmap>(4096) {
+    protected int sizeOf(String key, Bitmap value) {
+      return Math.max(1, value.getAllocationByteCount() / 1024);
+    }
+  };
   private int avatarRevision;
   private final java.util.WeakHashMap<ImageView, String> avatarViews = new java.util.WeakHashMap<>();
   private ImageView toolbarAvatar;
@@ -1576,7 +1727,7 @@ public class MainActivity extends Activity {
   // hoặc tím đặc (solid)
   private TextView webChip(String text, boolean active, boolean solid, Runnable action) {
     int raw48 = UiMetrics.dpRaw(this, 48);
-    TextView t = label(text, 15, active ? (solid ? WHITE : ACCENT_TEXT) : TEXT); // Font 15
+    TextView t = label(text, WebDesign.LABEL, active ? (solid ? WHITE : ACCENT_TEXT) : TEXT);
     t.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
     t.setGravity(Gravity.CENTER);
     t.setPadding(dp(20), 0, dp(20), 0); // Padding cho chuẩn
@@ -1618,8 +1769,6 @@ public class MainActivity extends Activity {
   private void installSubHeader(String title, Runnable back, boolean keepBottom) {
     if (toolbar != null)
       toolbar.setVisibility(View.GONE);
-    if (root.getChildCount() > 1)
-      root.getChildAt(1).setVisibility(View.GONE);
     if (!keepBottom && bottom != null) {
       int bi = root.indexOfChild(bottom);
       if (bi > 0)
@@ -1628,6 +1777,7 @@ public class MainActivity extends Activity {
     }
     int raw48 = UiMetrics.dpRaw(this, 48);
     LinearLayout heading = row();
+    heading.setTag("sub_header");
     heading.setPadding(dp(6), 0, dp(12), 0);
     heading.setBackgroundColor(CARD);
     heading.setElevation(dp(2));
@@ -1638,7 +1788,7 @@ public class MainActivity extends Activity {
     arrow.setOnClickListener(v -> back.run());
     heading.addView(arrow, new LinearLayout.LayoutParams(raw48, raw48));
     UiMetrics.enforceMinTouchTarget(arrow, 48);
-    TextView text = label(title, 18, TEXT);
+    TextView text = label(title, WebDesign.TITLE, TEXT);
     text.setTypeface(null, Typeface.BOLD);
     text.setSingleLine(true);
     text.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -1650,7 +1800,7 @@ public class MainActivity extends Activity {
   }
 
   private void accountPage(String title, Runnable back) {
-    accountPage(title, back, true);
+    accountPage(title, back, false);
   }
 
   private void accountPage(String title, Runnable back, boolean keepBottom) {
@@ -1681,7 +1831,7 @@ public class MainActivity extends Activity {
     row.addView(badge, new LinearLayout.LayoutParams(dp(40), dp(40)));
     LinearLayout text = column();
     text.setPadding(dp(16), 0, dp(8), 0);
-    TextView labelTitle = label(title, WebDesign.LABEL, TEXT);
+    TextView labelTitle = label(title, WebDesign.BODY, TEXT);
     labelTitle.setSingleLine(true);
     labelTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
     text.addView(labelTitle);
@@ -1738,7 +1888,7 @@ public class MainActivity extends Activity {
   }
 
   private void openStore() {
-    storeScreen();
+    startActivity(new Intent(this, StoreActivity.class));
   }
 
   private void meMenu() {
@@ -1751,6 +1901,10 @@ public class MainActivity extends Activity {
   }
 
   private void openMeMenu() {
+    if (me == null) {
+      auth(false);
+      return;
+    }
     headerActive = "account";
     remember("account", this::openMeMenu);
     shell(I18n.t("Tài khoản"), true);
@@ -1764,14 +1918,15 @@ public class MainActivity extends Activity {
     avatar(me, profile, 56);
     LinearLayout text = column();
     text.setPadding(dp(16), 0, 0, 0);
-    TextView n = label(me.optString("name"), 20, TEXT);
-    n.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+    TextView n = label(me.optString("name"), 16, TEXT);
+    n.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     text.addView(n);
-    text.addView(label("@" + me.optString("username"), 14, MUTED));
+    text.addView(label("@" + me.optString("username"), WebDesign.META, MUTED));
     profile.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
     profile.addView(icon("chevron_right", 24, MUTED), new LinearLayout.LayoutParams(dp(24), dp(24)));
     profile.setContentDescription(I18n.t("Trang cá nhân"));
     profile.setOnClickListener(v -> navigate("profile"));
+    tactile(profile);
     LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-1, -2);
     pp.bottomMargin = dp(6);
     content.addView(profile, pp);
@@ -1783,6 +1938,7 @@ public class MainActivity extends Activity {
     LinearLayout main = settingsGroup();
     groupRow(main, "store", I18n.t("Cửa hàng Kinnect"), false, this::openStore);
     groupRow(main, "wallet", I18n.t("Ví Kinnect"), false, () -> startActivity(new Intent(this, WalletActivity.class)));
+    groupRow(main, "gamepad", I18n.t("Trò chơi"), false, this::gamesScreen);
     groupRow(main, "bookmark", I18n.t("Bài viết đã lưu"), false, this::bookmarksScreen);
     groupRow(main, "settings", I18n.t("Cài đặt và quyền riêng tư"), false, () -> settings());
     groupRow(main, "shield_check", I18n.t("Bảo mật và đăng nhập"), false, () -> securityScreen());
@@ -1819,20 +1975,16 @@ public class MainActivity extends Activity {
   }
 
   private void bookmarksScreen() {
-    remember("bookmarks", this::bookmarksScreen);
     accountPage(I18n.t("Bài viết đã lưu"), this::openMeMenu);
-    final TextView loading = label(I18n.t("Đang tải bài viết đã lưu…"), 14, MUTED);
-    loading.setPadding(dp(8), dp(16), dp(8), dp(16));
+    final View loading = loadingState(I18n.t("Đang tải bài viết đã lưu…"));
     content.addView(loading);
     request("GET", "/api/bookmarks", null, data -> {
       content.removeView(loading);
       JSONArray posts = data.optJSONArray("posts");
       if (posts == null || posts.length() == 0) {
-        TextView empty = label(
-            I18n.t("Bạn chưa lưu bài viết nào. Bấm biểu tượng đánh dấu trên bài viết bất kỳ để xem lại tại đây."), 14,
-            MUTED);
-        empty.setPadding(dp(8), dp(20), dp(8), dp(20));
-        content.addView(empty);
+        content.addView(emptyBlock("bookmark", I18n.t("Bài viết đã lưu"),
+            I18n.t("Bạn chưa lưu bài viết nào. Bấm biểu tượng đánh dấu trên bài viết bất kỳ để xem lại tại đây.")));
+        content.addView(primary(I18n.t("Bảng tin"), () -> navigate("feed")));
         return;
       }
       for (int i = 0; i < posts.length(); i++) {
@@ -1844,65 +1996,831 @@ public class MainActivity extends Activity {
   }
 
   private void gamesScreen() {
-    remember("games", () -> gamesScreen());
     accountPage(I18n.t("Trò chơi"), this::openMeMenu);
-    LinearLayout hero = column();
-    hero.setPadding(dp(20), dp(18), dp(20), dp(18));
-    hero.setBackground(brandGradient(24));
-    TextView heroTitle = label(I18n.t("Chơi cùng người cùng gu"), 20, WHITE);
-    heroTitle.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-    hero.addView(heroTitle);
-    TextView heroSub = label(I18n.t("Ghép cặp, chơi nhanh và nhận xu may mắn"), 13, 0xd9ffffff);
-    heroSub.setPadding(0, dp(4), 0, dp(12));
-    hero.addView(heroSub);
-    TextView badge = label(I18n.t("Đang phát triển · Sắp ra mắt"), 12, WHITE);
-    badge.setTypeface(null, Typeface.BOLD);
-    badge.setPadding(dp(10), dp(4), dp(10), dp(4));
-    badge.setBackground(background(0x33ffffff, 99));
-    hero.addView(badge, new LinearLayout.LayoutParams(-2, -2));
-    LinearLayout.LayoutParams heroLp = new LinearLayout.LayoutParams(-1, -2);
-    heroLp.bottomMargin = dp(8);
-    content.addView(hero, heroLp);
+    final int generation = screen;
 
-    TextView notice = label(
-        I18n.t("Các mini-game tương tác dưới đây đang trong giai đoạn hoàn thiện cuối và sẽ tự động mở khi sẵn sàng."),
-        13, MUTED);
-    notice.setPadding(dp(6), dp(4), dp(6), dp(10));
-    content.addView(notice);
+    final JSONObject[] myStatsRef = { new JSONObject() };
+    final JSONArray[] catalogGamesRef = { defaultGamesCatalog() };
+    final String[] selectedCategory = { "all" };
 
-    groupTitle("gamepad", I18n.t("Chơi nhanh 1-1 (Sắp mở)"));
-    LinearLayout quick = settingsGroup();
-    addGame(quick, "circle_help", "Đoán số", "1 đấu 1 · Sắp ra mắt",
-        "Mỗi người chọn một số từ 1 đến 99, lần lượt đoán số của đối thủ.", true);
-    addGame(quick, "circle_check", "Caro 5", "1 đấu 1 · Sắp ra mắt",
-        "Xếp đủ 5 quân liên tiếp trên bàn 15x15 để chiến thắng.", true);
-    addGame(quick, "users_round", "Oẳn tù tì", "1 đấu 1 · Sắp ra mắt", "Chọn kéo, búa hoặc bao trong 3 hiệp nhanh.",
-        false);
+    if (headActions != null) {
+      headActions.removeAllViews();
+      Button joinCodeBtn = gamesHeaderPill(I18n.t("# Vào mã"), this::openGameRoomCodeSheet);
+      LinearLayout.LayoutParams jlp = new LinearLayout.LayoutParams(-2, Math.max(dp(36), UiMetrics.dpRaw(this, 48)));
+      jlp.rightMargin = dp(4);
+      headActions.addView(joinCodeBtn, jlp);
 
-    groupTitle("users_round", I18n.t("Phòng nhóm & Live (Sắp mở)"));
-    LinearLayout rooms = settingsGroup();
-    addGame(rooms, "sparkles", "Lô tô & Vòng quay", "2-8 người · Sắp ra mắt",
-        "Quay số vui vẻ cùng bạn bè trong phòng nhóm.", true);
-    addGame(rooms, "radio", "Đấu trí & Bingo Live", "Trong Live · Sắp ra mắt",
-        "Trả lời câu hỏi nhanh ngay trên sóng trực tiếp.", false);
+      Button statsBtn = gamesHeaderPill(I18n.t("Thành tích"), () -> openGameStatsSheet(myStatsRef[0]));
+      headActions.addView(statsBtn, new LinearLayout.LayoutParams(-2, Math.max(dp(36), UiMetrics.dpRaw(this, 48))));
+    }
+
+    // 1. Live Invite / Active Room / Featured Hero Slot
+    final LinearLayout heroSlot = column();
+    LinearLayout.LayoutParams hsp = new LinearLayout.LayoutParams(-1, -2);
+    hsp.bottomMargin = dp(10);
+    content.addView(heroSlot, hsp);
+    renderGameHero(heroSlot, null, null, 0, myStatsRef[0], catalogGamesRef);
+
+    // 2. Quick-action 2-column strip: Tạo bàn riêng & Ghép nhanh
+    LinearLayout quickStrip = row();
+    LinearLayout.LayoutParams qsp = new LinearLayout.LayoutParams(-1, -2);
+    qsp.bottomMargin = dp(10);
+    View createPrivateTile = gameQuickActionCard("plus", I18n.t("Tạo bàn riêng"),
+        I18n.t("Mời bạn qua mã bàn"), () -> openQuickGamePickerSheet(catalogGamesRef[0], "private"));
+    LinearLayout.LayoutParams q1 = new LinearLayout.LayoutParams(0, -2, 1f);
+    q1.rightMargin = dp(5);
+    quickStrip.addView(createPrivateTile, q1);
+
+    View quickMatchTile = gameQuickActionCard("sparkles", I18n.t("Chơi nhanh"),
+        GameActivity.gameText("Vào trò chơi ngay", "Pick a game and play"),
+        () -> openQuickGamePickerSheet(catalogGamesRef[0], "quick"));
+    LinearLayout.LayoutParams q2 = new LinearLayout.LayoutParams(0, -2, 1f);
+    q2.leftMargin = dp(5);
+    quickStrip.addView(quickMatchTile, q2);
+    content.addView(quickStrip, qsp);
+
+    // 3. Category filter pills: Tất cả · Cờ bàn · Vui nhóm
+    final LinearLayout filterRow = row();
+    LinearLayout.LayoutParams frp = new LinearLayout.LayoutParams(-1, -2);
+    frp.bottomMargin = dp(8);
+    content.addView(hscroll(filterRow), frp);
+
+    // 4. 2-column Game Grid container
+    final LinearLayout gridHost = column();
+    LinearLayout.LayoutParams ghp = new LinearLayout.LayoutParams(-1, -2);
+    ghp.bottomMargin = dp(12);
+    content.addView(gridHost, ghp);
+
+    final Runnable[] refreshGridRef = new Runnable[1];
+    final Runnable[] refreshFiltersRef = new Runnable[1];
+
+    refreshGridRef[0] = () -> renderGamesGrid(gridHost, catalogGamesRef[0], selectedCategory[0]);
+    refreshFiltersRef[0] = () -> {
+      filterRow.removeAllViews();
+      String[][] cats = {
+          { "all", "Tất cả" },
+          { "board", "Cờ bàn" },
+          { "party", "Vui nhóm" }
+      };
+      for (final String[] cat : cats) {
+        boolean active = cat[0].equals(selectedCategory[0]);
+        filterRow.addView(chip(I18n.t(cat[1]), active, () -> {
+          selectedCategory[0] = cat[0];
+          refreshFiltersRef[0].run();
+          refreshGridRef[0].run();
+        }));
+      }
+    };
+    refreshFiltersRef[0].run();
+    refreshGridRef[0].run();
+
+    // 5. Weekly Top Bạn Bè leaderboard card
+    LinearLayout lbCard = column();
+    lbCard.setPadding(dp(16), dp(14), dp(16), dp(14));
+    GradientDrawable lbBg = background(CARD, WebDesign.CARD_RADIUS);
+    lbBg.setStroke(dp(1), LINE);
+    lbCard.setBackground(lbBg);
+    lbCard.setElevation(dp(2));
+
+    LinearLayout lbHead = row();
+    lbHead.addView(icon("crown", 18, 0xfff59e0b), new LinearLayout.LayoutParams(dp(18), dp(18)));
+    TextView lbTitle = label(I18n.t("Top Bạn Bè"), 16, TEXT);
+    lbTitle.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+    lbTitle.setPadding(dp(8), 0, dp(8), 0);
+    lbHead.addView(lbTitle, new LinearLayout.LayoutParams(0, -2, 1f));
+    TextView lbTag = label(I18n.t("Tuần này · Elo"), 11, ACCENT_TEXT);
+    lbTag.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+    lbTag.setPadding(dp(10), dp(4), dp(10), dp(4));
+    lbTag.setBackground(background(PRIMARY_SOFT, 999));
+    lbHead.addView(lbTag);
+    lbCard.addView(lbHead, new LinearLayout.LayoutParams(-1, -2));
+
+    final LinearLayout lbBody = column();
+    lbBody.setPadding(0, dp(8), 0, 0);
+    lbBody.addView(label(I18n.t("Đang tải bảng xếp hạng bạn bè…"), 13, MUTED));
+    lbCard.addView(lbBody, new LinearLayout.LayoutParams(-1, -2));
+
+    LinearLayout.LayoutParams lbp = new LinearLayout.LayoutParams(-1, -2);
+    lbp.bottomMargin = dp(8);
+    content.addView(lbCard, lbp);
+
+    // 6. Compliance footnote
+    TextView foot = label(I18n.t("Trò chơi giải trí tính điểm Elo · Không cá cược tiền thật."), 12, MUTED);
+    foot.setGravity(Gravity.CENTER);
+    foot.setPadding(dp(8), dp(4), dp(8), dp(14));
+    content.addView(foot, new LinearLayout.LayoutParams(-1, -2));
+
+    // Fetch live catalog + invites + active room + myStats
+    api.call("GET", "/api/games/catalog", null, (data, error, status) -> {
+      if (isFinishing() || isDestroyed() || generation != screen || data == null || error != null) {
+        return;
+      }
+      JSONArray serverGames = data.optJSONArray("games");
+      if (serverGames != null && serverGames.length() > 0) {
+        catalogGamesRef[0] = mergeGameCatalog(serverGames);
+        refreshGridRef[0].run();
+      }
+      JSONObject stats = data.optJSONObject("myStats");
+      if (stats != null) {
+        myStatsRef[0] = stats;
+      }
+      JSONArray invites = data.optJSONArray("invites");
+      JSONObject firstInvite = (invites != null && invites.length() > 0) ? invites.optJSONObject(0) : null;
+      JSONObject activeRoom = data.optJSONObject("activeRoom");
+      int totalOnline = data.optInt("totalOnline", 0);
+      renderGameHero(heroSlot, firstInvite, activeRoom, totalOnline, myStatsRef[0], catalogGamesRef);
+    });
+
+    // Fetch weekly friend leaderboard
+    api.call("GET", "/api/games/leaderboard?game=all&scope=friends", null, (data, error, status) -> {
+      if (isFinishing() || isDestroyed() || generation != screen) {
+        return;
+      }
+      lbBody.removeAllViews();
+      JSONArray entries = data != null ? data.optJSONArray("entries") : null;
+      if (entries == null || entries.length() == 0) {
+        TextView empty = label(I18n.t("Chơi ván đầu tiên để lên bảng xếp hạng cùng bạn bè!"), 13, MUTED);
+        empty.setPadding(0, dp(4), 0, dp(4));
+        lbBody.addView(empty);
+        return;
+      }
+      int limit = Math.min(entries.length(), 6);
+      for (int i = 0; i < limit; i++) {
+        JSONObject e = entries.optJSONObject(i);
+        if (e == null) {
+          continue;
+        }
+        boolean isMe = e.optBoolean("isMe");
+        String name = e.optString("name", e.optString("username", I18n.t("Người chơi")));
+        int elo = e.optInt("elo", 1200);
+        int wins = e.optInt("wins", 0);
+        int streak = e.optInt("streak", 0);
+
+        LinearLayout r = row();
+        r.setPadding(dp(10), dp(9), dp(10), dp(9));
+        r.setBackground(background(isMe ? PRIMARY_SOFT : SOFT, 14));
+
+        int rankColor = i == 0 ? 0xfff59e0b : i == 1 ? 0xff94a3b8 : i == 2 ? 0xffc27848 : MUTED;
+        TextView rank = KinnectText.tabular(label("#" + (i + 1), 13, rankColor));
+        rank.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+        rank.setPadding(0, 0, dp(8), 0);
+        r.addView(rank, new LinearLayout.LayoutParams(dp(30), -2));
+
+        LinearLayout info = column();
+        TextView nm = label(name + (isMe ? " (" + I18n.t("Bạn") + ")" : ""), 14, TEXT);
+        nm.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+        nm.setSingleLine(true);
+        nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        nm.setPadding(0, 0, 0, 0);
+        info.addView(nm);
+
+        String sub = wins + " " + I18n.t("thắng") + (streak > 0 ? " · " + I18n.t("Chuỗi ") + streak : "");
+        TextView sb = KinnectText.tabular(label(sub, 11, MUTED));
+        sb.setPadding(0, dp(1), 0, 0);
+        info.addView(sb);
+        r.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView eloTv = KinnectText.tabular(label(elo + " Elo", 13, ACCENT_TEXT));
+        eloTv.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+        eloTv.setPadding(dp(10), dp(4), dp(10), dp(4));
+        eloTv.setBackground(background(CARD, 999));
+        r.addView(eloTv);
+
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+        if (i > 0) {
+          rlp.topMargin = dp(6);
+        }
+        lbBody.addView(r, rlp);
+      }
+    });
   }
 
-  private void addGame(LinearLayout group, String glyph, String title, String subtitle, String detail,
-      boolean divider) {
-    LinearLayout row = row();
-    row.setPadding(dp(12), dp(12), dp(12), dp(12));
-    row.setAlpha(0.78f);
-    row.addView(settingsIcon(glyph, MUTED), new LinearLayout.LayoutParams(dp(38), dp(38)));
-    LinearLayout text = column();
-    text.setPadding(dp(12), 0, dp(8), 0);
-    TextView t = label(I18n.t(title) + " · " + I18n.t("Sắp ra mắt"), 14, TEXT);
-    t.setTypeface(null, Typeface.BOLD);
-    text.addView(t);
-    text.addView(label(I18n.t(detail), 12, MUTED));
-    row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
-    group.addView(row, new LinearLayout.LayoutParams(-1, -2));
-    if (divider)
-      group.addView(divider());
+  private Button gamesHeaderPill(String text, Runnable action) {
+    Button b = new KinnectButton(this);
+    b.setText(text);
+    b.setTextSize(12);
+    b.setTextColor(ACCENT_TEXT);
+    b.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+    b.setSingleLine(true);
+    b.setAllCaps(false);
+    b.setStateListAnimator(null);
+    b.setPadding(dp(10), 0, dp(10), 0);
+    b.setBackground(pressable(PRIMARY_SOFT, 999));
+    b.setOnClickListener(v -> action.run());
+    tactile(b);
+    UiMetrics.enforceMinTouchTarget(b, 48);
+    return b;
+  }
+
+  private void renderGameHero(LinearLayout host, JSONObject invite, JSONObject activeRoom,
+      int totalOnline, JSONObject myStats, JSONArray[] catalogGamesRef) {
+    host.removeAllViews();
+    LinearLayout hero = column();
+    hero.setPadding(dp(18), dp(16), dp(18), dp(16));
+    hero.setBackground(brandGradient(24));
+
+    if (invite != null && !invite.optString("code").isEmpty()) {
+      final String code = invite.optString("code");
+      JSONObject from = invite.optJSONObject("from");
+      String fromName = from != null ? from.optString("name", I18n.t("Một người bạn")) : I18n.t("Một người bạn");
+      String gName = invite.optString("gameName", GameActivity.gameDisplayName(invite.optString("gameId")));
+
+      TextView tag = label(I18n.t("Lời mời chơi trực tiếp"), 11, WHITE);
+      tag.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+      tag.setPadding(dp(10), dp(3), dp(10), dp(3));
+      tag.setBackground(background(0x38ffffff, 999));
+      hero.addView(tag, new LinearLayout.LayoutParams(-2, -2));
+
+      TextView title = label(fromName + " " + I18n.t("mời bạn chơi ") + I18n.t(gName), 18, WHITE);
+      title.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+      title.setPadding(0, dp(8), 0, dp(2));
+      hero.addView(title);
+
+      TextView sub = KinnectText
+          .tabular(label(I18n.t("Mã bàn: #") + code + " · " + I18n.t("Đang chờ bạn vào"), 13, 0xd9ffffff));
+      sub.setPadding(0, 0, 0, dp(12));
+      hero.addView(sub);
+
+      Button joinBtn = heroWhitePill(I18n.t("Vào bàn ngay"),
+          () -> startActivity(GameActivity.joinIntent(this, code)));
+      hero.addView(joinBtn, new LinearLayout.LayoutParams(-2, UiMetrics.dpRaw(this, 48)));
+    } else if (activeRoom != null && !activeRoom.optString("code").isEmpty()) {
+      final String code = activeRoom.optString("code");
+      String gName = activeRoom.optString("gameName", GameActivity.gameDisplayName(activeRoom.optString("gameId")));
+
+      TextView tag = label(I18n.t("Bàn đang mở"), 11, WHITE);
+      tag.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+      tag.setPadding(dp(10), dp(3), dp(10), dp(3));
+      tag.setBackground(background(0x38ffffff, 999));
+      hero.addView(tag, new LinearLayout.LayoutParams(-2, -2));
+
+      TextView title = label(I18n.t(gName) + " · #" + code, 19, WHITE);
+      title.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+      title.setPadding(0, dp(8), 0, dp(2));
+      hero.addView(title);
+
+      TextView sub = label(I18n.t("Bàn đấu của bạn vẫn đang hoạt động. Tiếp tục ngay!"), 13, 0xd9ffffff);
+      sub.setPadding(0, 0, 0, dp(12));
+      hero.addView(sub);
+
+      Button resumeBtn = heroWhitePill(I18n.t("Quay lại bàn"),
+          () -> startActivity(GameActivity.joinIntent(this, code)));
+      hero.addView(resumeBtn, new LinearLayout.LayoutParams(-2, UiMetrics.dpRaw(this, 48)));
+    } else {
+      int elo = myStats != null ? myStats.optInt("elo", 1200) : 1200;
+      int streak = myStats != null ? myStats.optInt("streak", 0) : 0;
+
+      LinearLayout topRow = row();
+      TextView pill = KinnectText.tabular(label(
+          totalOnline > 0
+              ? (I18n.t("Đang trực tuyến: ") + totalOnline)
+              : I18n.t("Sẵn sàng đấu ngay"),
+          11, WHITE));
+      pill.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+      pill.setPadding(dp(10), dp(3), dp(10), dp(3));
+      pill.setBackground(background(0x33ffffff, 999));
+      topRow.addView(pill);
+
+      TextView eloBadge = KinnectText.tabular(label(
+          "Elo " + elo + (streak > 0 ? " · " + I18n.t("Chuỗi ") + streak : ""), 11, WHITE));
+      eloBadge.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+      eloBadge.setPadding(dp(10), dp(3), dp(10), dp(3));
+      eloBadge.setBackground(background(0x28000000, 999));
+      LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(-2, -2);
+      ep.leftMargin = dp(6);
+      topRow.addView(eloBadge, ep);
+      hero.addView(topRow);
+
+      TextView title = label(I18n.t("Đấu trí & giải trí cùng bạn bè"), 20, WHITE);
+      title.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+      title.setPadding(0, dp(8), 0, dp(2));
+      hero.addView(title);
+
+      TextView sub = label(I18n.t("Chơi ngay với Bot thông minh, ghép nhanh hoặc tạo bàn riêng mời bạn bè."),
+          13, 0xd9ffffff);
+      sub.setPadding(0, 0, 0, dp(12));
+      hero.addView(sub);
+
+      Button playNow = heroWhitePill(I18n.t("Chơi ngay Cờ Caro"), () -> {
+        JSONObject first = (catalogGamesRef[0] != null && catalogGamesRef[0].length() > 0)
+            ? catalogGamesRef[0].optJSONObject(0)
+            : null;
+        if (first != null) {
+          openGameLaunchSheet(first);
+        }
+      });
+      hero.addView(playNow, new LinearLayout.LayoutParams(-2, UiMetrics.dpRaw(this, 48)));
+    }
+
+    host.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+  }
+
+  private Button heroWhitePill(String text, Runnable action) {
+    Button b = new KinnectButton(this);
+    b.setText(text);
+    b.setTextColor(0xff4c1d95);
+    b.setTextSize(13);
+    b.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+    b.setPadding(dp(18), 0, dp(18), 0);
+    b.setStateListAnimator(null);
+    b.setBackground(new android.graphics.drawable.RippleDrawable(
+        android.content.res.ColorStateList.valueOf(0x286c47e0),
+        background(WHITE, 999),
+        background(0xff000000, 999)));
+    b.setOnClickListener(v -> action.run());
+    tactile(b);
+    UiMetrics.enforceMinTouchTarget(b, 48);
+    return b;
+  }
+
+  private View gameQuickActionCard(String iconName, String title, String subtitle, Runnable action) {
+    LinearLayout box = row();
+    box.setPadding(dp(12), dp(12), dp(12), dp(12));
+    GradientDrawable bg = background(CARD, 18);
+    bg.setStroke(dp(1), LINE);
+    box.setBackground(new android.graphics.drawable.RippleDrawable(
+        android.content.res.ColorStateList.valueOf((ACCENT & 0x00ffffff) | 0x26000000),
+        bg, background(0xff000000, 18)));
+    box.setElevation(dp(1));
+
+    FrameLayout badge = new FrameLayout(this);
+    badge.setBackground(background(PRIMARY_SOFT, 14));
+    badge.addView(icon(iconName, 20, ACCENT_TEXT), new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
+    box.addView(badge, new LinearLayout.LayoutParams(dp(38), dp(38)));
+
+    LinearLayout txt = column();
+    txt.setPadding(dp(10), 0, 0, 0);
+    TextView t = label(title, 14, TEXT);
+    t.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+    t.setSingleLine(true);
+    t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    t.setPadding(0, 0, 0, 0);
+    txt.addView(t);
+    TextView s = label(subtitle, 11, MUTED);
+    s.setSingleLine(true);
+    s.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    s.setPadding(0, dp(1), 0, 0);
+    txt.addView(s);
+    box.addView(txt, new LinearLayout.LayoutParams(0, -2, 1f));
+
+    box.setOnClickListener(v -> action.run());
+    tactile(box);
+    UiMetrics.enforceMinTouchTarget(box, 48);
+    return box;
+  }
+
+  private void renderGamesGrid(LinearLayout gridHost, JSONArray games, String category) {
+    gridHost.removeAllViews();
+    List<JSONObject> filtered = new ArrayList<>();
+    for (int i = 0; games != null && i < games.length(); i++) {
+      JSONObject g = games.optJSONObject(i);
+      if (g == null) {
+        continue;
+      }
+      String cat = g.optString("category", "board");
+      String gid = g.optString("id", "");
+      if ("cards".equals(cat) || "tlmb".equals(gid) || "phom".equals(gid)) {
+        continue;
+      }
+      if ("all".equals(category) || cat.equals(category)) {
+        filtered.add(g);
+      }
+    }
+    for (int i = 0; i < filtered.size(); i += 2) {
+      LinearLayout rowBox = row();
+      rowBox.setGravity(Gravity.TOP);
+      LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+      if (i > 0) {
+        rlp.topMargin = dp(10);
+      }
+      View leftCard = buildGameCatalogCard(filtered.get(i));
+      LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, -1, 1f);
+      lp1.rightMargin = dp(5);
+      rowBox.addView(leftCard, lp1);
+
+      if (i + 1 < filtered.size()) {
+        View rightCard = buildGameCatalogCard(filtered.get(i + 1));
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, -1, 1f);
+        lp2.leftMargin = dp(5);
+        rowBox.addView(rightCard, lp2);
+      } else {
+        View spacer = new View(this);
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, 1, 1f);
+        lp2.leftMargin = dp(5);
+        rowBox.addView(spacer, lp2);
+      }
+      gridHost.addView(rowBox, rlp);
+    }
+  }
+
+  private View buildGameCatalogCard(final JSONObject game) {
+    final String id = game.optString("id", "caro");
+    String name = I18n.t(game.optString("name", GameActivity.gameDisplayName(id)));
+    String badge = I18n.t(game.optString("badge", "Phổ biến"));
+    String tagline = "chess".equals(id)
+        ? GameActivity.gameText("Bàn 8×8 · Đấu Bot hoặc bạn bè", "8×8 board · Play bots or friends")
+        : I18n.t(game.optString("tagline", ""));
+    int minP = game.optInt("minPlayers", 2);
+    int maxP = game.optInt("maxPlayers", 2);
+    int online = game.optInt("online", game.optInt("onlineCount", 0));
+
+    LinearLayout cardBox = column();
+    cardBox.setPadding(dp(10), dp(10), dp(10), dp(12));
+    GradientDrawable bg = background(CARD, 20);
+    bg.setStroke(dp(1), LINE);
+    cardBox.setBackground(new android.graphics.drawable.RippleDrawable(
+        android.content.res.ColorStateList.valueOf((ACCENT & 0x00ffffff) | 0x26000000),
+        bg, background(0xff000000, 20)));
+    cardBox.setElevation(dp(2));
+
+    // Artwork container with badge & online pill
+    FrameLayout artWrap = new FrameLayout(this);
+    GameHubArt art = new GameHubArt(this, id);
+    artWrap.addView(art, new FrameLayout.LayoutParams(-1, dp(110)));
+
+    TextView badgeTv = label(badge, 10, WHITE);
+    badgeTv.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+    badgeTv.setPadding(dp(8), dp(2), dp(8), dp(2));
+    badgeTv.setBackground(background(0xb81a1430, 999));
+    FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+    bp.setMargins(dp(6), dp(6), 0, 0);
+    artWrap.addView(badgeTv, bp);
+
+    TextView onlineTv = KinnectText.tabular(label(
+        online > 0 ? ("● " + online) : I18n.t("Sẵn sàng"), 10, WHITE));
+    onlineTv.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+    onlineTv.setPadding(dp(7), dp(2), dp(7), dp(2));
+    onlineTv.setBackground(background(online > 0 ? 0xcc187a4b : 0x991a1430, 999));
+    FrameLayout.LayoutParams op = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
+    op.setMargins(0, dp(6), dp(6), 0);
+    artWrap.addView(onlineTv, op);
+
+    cardBox.addView(artWrap, new LinearLayout.LayoutParams(-1, dp(110)));
+
+    // Title
+    TextView titleTv = label(name, 15, TEXT);
+    titleTv.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+    titleTv.setSingleLine(true);
+    titleTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    titleTv.setPadding(dp(2), dp(8), dp(2), dp(1));
+    cardBox.addView(titleTv);
+
+    // Uniform 2-line tagline so Chơi buttons align pixel-for-pixel across both
+    // columns
+    TextView tagTv = label(tagline, 11, MUTED);
+    tagTv.setLines(2);
+    tagTv.setMaxLines(2);
+    tagTv.setMinLines(2);
+    tagTv.setEllipsize(android.text.TextUtils.TruncateAt.END);
+    tagTv.setPadding(dp(2), 0, dp(2), dp(8));
+    cardBox.addView(tagTv, new LinearLayout.LayoutParams(-1, -2, 1f));
+
+    // Footer: player count + Chơi pill
+    LinearLayout foot = row();
+    String playersLabel = (minP == maxP ? String.valueOf(minP) : (minP + "–" + maxP)) + " " + I18n.t("người");
+    TextView pTv = KinnectText.tabular(label(playersLabel, 11, MUTED));
+    pTv.setPadding(dp(2), 0, dp(4), 0);
+    foot.addView(pTv, new LinearLayout.LayoutParams(0, -2, 1f));
+
+    TextView playPill = label(I18n.t("Chơi"), 12, WHITE);
+    playPill.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+    playPill.setPadding(dp(12), dp(4), dp(12), dp(4));
+    playPill.setBackground(brandGradient(999));
+    foot.addView(playPill);
+    cardBox.addView(foot, new LinearLayout.LayoutParams(-1, -2));
+
+    cardBox.setOnClickListener(v -> {
+      if (GameActivity.isArcadeGame(id)) {
+        startActivity(GameActivity.createIntent(this, id, "bot", 0, null));
+      } else {
+        openGameLaunchSheet(game);
+      }
+    });
+    tactile(cardBox);
+    UiMetrics.enforceMinTouchTarget(cardBox, 48);
+    return cardBox;
+  }
+
+  private void openGameLaunchSheet(final JSONObject game) {
+    final String id = game.optString("id", "caro");
+    final String name = I18n.t(game.optString("name", GameActivity.gameDisplayName(id)));
+    final String tagline = "chess".equals(id)
+        ? GameActivity.gameText("Đấu Bot ngoại tuyến · Phong hậu tự động, bắt vua để thắng",
+            "Offline bot play · Auto-promote to queen and capture the king to win")
+        : I18n.t(game.optString("tagline", ""));
+    final int minP = game.optInt("minPlayers", 2);
+    final int maxP = game.optInt("maxPlayers", 2);
+
+    final boolean[] blockTwoEnds = { true };
+    final String[] ludoExitRule = { "1or6" };
+    final int[] chosenPlayers = { maxP };
+
+    LinearLayout body = column();
+
+    GameHubArt art = new GameHubArt(this, id);
+    LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-1, dp(104));
+    ap.bottomMargin = dp(10);
+    body.addView(art, ap);
+
+    TextView desc = label(tagline, 13, MUTED);
+    desc.setPadding(0, 0, 0, dp(10));
+    body.addView(desc);
+
+    // Game-specific rule picker
+    if ("caro".equals(id)) {
+      TextView rTitle = label(I18n.t("Tùy chọn luật chơi"), 13, TEXT);
+      rTitle.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+      body.addView(rTitle);
+      final LinearLayout ruleRow = row();
+      final Runnable[] refreshRule = new Runnable[1];
+      refreshRule[0] = () -> {
+        ruleRow.removeAllViews();
+        ruleRow.addView(chip(I18n.t("Chặn 2 đầu"), blockTwoEnds[0], () -> {
+          blockTwoEnds[0] = true;
+          refreshRule[0].run();
+        }));
+        ruleRow.addView(chip(I18n.t("Tự do"), !blockTwoEnds[0], () -> {
+          blockTwoEnds[0] = false;
+          refreshRule[0].run();
+        }));
+      };
+      refreshRule[0].run();
+      body.addView(ruleRow);
+    } else if ("ludo".equals(id)) {
+      TextView rTitle = label(I18n.t("Luật ra quân"), 13, TEXT);
+      rTitle.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+      body.addView(rTitle);
+      final LinearLayout ruleRow = row();
+      final Runnable[] refreshRule = new Runnable[1];
+      refreshRule[0] = () -> {
+        ruleRow.removeAllViews();
+        ruleRow.addView(chip(I18n.t("Đổ 1 hoặc 6"), "1or6".equals(ludoExitRule[0]), () -> {
+          ludoExitRule[0] = "1or6";
+          refreshRule[0].run();
+        }));
+        ruleRow.addView(chip(I18n.t("Chỉ đổ 6"), "6only".equals(ludoExitRule[0]), () -> {
+          ludoExitRule[0] = "6only";
+          refreshRule[0].run();
+        }));
+      };
+      refreshRule[0].run();
+      body.addView(ruleRow);
+    }
+
+    if (maxP > minP) {
+      TextView pTitle = label(I18n.t("Số người chơi"), 13, TEXT);
+      pTitle.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+      pTitle.setPadding(0, dp(6), 0, 0);
+      body.addView(pTitle);
+      final LinearLayout pRow = row();
+      final Runnable[] refreshP = new Runnable[1];
+      refreshP[0] = () -> {
+        pRow.removeAllViews();
+        for (int n = minP; n <= maxP; n++) {
+          final int val = n;
+          pRow.addView(chip(val + " " + I18n.t("người"), chosenPlayers[0] == val, () -> {
+            chosenPlayers[0] = val;
+            refreshP[0].run();
+          }));
+        }
+      };
+      refreshP[0].run();
+      body.addView(pRow);
+    }
+
+    final Dialog[] sheetRef = new Dialog[1];
+
+    final java.util.concurrent.Callable<JSONObject> buildOpts = () -> {
+      JSONObject opts = new JSONObject();
+      try {
+        if ("caro".equals(id)) {
+          opts.put("blockTwoEnds", blockTwoEnds[0]);
+        } else if ("ludo".equals(id)) {
+          opts.put("exitRule", ludoExitRule[0]);
+          opts.put("maxPlayers", chosenPlayers[0]);
+        }
+      } catch (JSONException ignored) {
+      }
+      return opts;
+    };
+
+    Button botBtn = primary(I18n.t("Chơi ngay với Bot"), () -> {
+      if (sheetRef[0] != null)
+        sheetRef[0].dismiss();
+      try {
+        startActivity(GameActivity.createIntent(this, id, "bot", chosenPlayers[0], buildOpts.call()));
+      } catch (Exception ignored) {
+      }
+    });
+    LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(-1, UiMetrics.dpRaw(this, 48));
+    b1.topMargin = dp(12);
+    body.addView(botBtn, b1);
+
+    Button quickBtn = button(I18n.t(GameActivity.hasOfflineBot(id) ? "Chơi nhanh" : "Ghép nhanh"), () -> {
+      if (sheetRef[0] != null)
+        sheetRef[0].dismiss();
+      try {
+        startActivity(GameActivity.quickIntent(this, id, buildOpts.call()));
+      } catch (Exception ignored) {
+      }
+    });
+    body.addView(quickBtn);
+
+    Button privBtn = button(I18n.t("Tạo bàn mời bạn bè"), () -> {
+      if (sheetRef[0] != null)
+        sheetRef[0].dismiss();
+      try {
+        startActivity(GameActivity.createIntent(this, id, "private", chosenPlayers[0], buildOpts.call()));
+      } catch (Exception ignored) {
+      }
+    });
+    body.addView(privBtn);
+
+    sheetRef[0] = new Sheet(this)
+        .setTitle(name)
+        .setView(body)
+        .setNegativeButton(I18n.t("Đóng"), null)
+        .show();
+  }
+
+  private void openQuickGamePickerSheet(final JSONArray games, final String actionMode) {
+    final List<JSONObject> list = new ArrayList<>();
+    for (int i = 0; games != null && i < games.length(); i++) {
+      JSONObject g = games.optJSONObject(i);
+      if (g != null && ("quick".equals(actionMode) || !GameActivity.isArcadeGame(g.optString("id")))) {
+        list.add(g);
+      }
+    }
+    CharSequence[] names = new CharSequence[list.size()];
+    String[] icons = new String[list.size()];
+    for (int i = 0; i < list.size(); i++) {
+      JSONObject g = list.get(i);
+      names[i] = I18n.t(g.optString("name", GameActivity.gameDisplayName(g.optString("id"))));
+      icons[i] = "gamepad";
+    }
+    new Sheet(this)
+        .setTitle(
+            "quick".equals(actionMode) ? GameActivity.gameText("Chọn trò chơi", "Choose a game")
+                : I18n.t("Chọn trò chơi tạo bàn riêng"))
+        .setItems(names, (d, which) -> {
+          JSONObject g = list.get(which);
+          String id = g.optString("id", "caro");
+          int maxP = g.optInt("maxPlayers", 2);
+          if ("quick".equals(actionMode)) {
+            startActivity(GameActivity.quickIntent(this, id, new JSONObject()));
+          } else {
+            startActivity(GameActivity.createIntent(this, id, "private", maxP, new JSONObject()));
+          }
+        })
+        .setItemIcons(icons)
+        .setNegativeButton(I18n.t("Đóng"), null)
+        .show();
+  }
+
+  private void openGameRoomCodeSheet() {
+    LinearLayout body = column();
+    TextView hint = label(I18n.t("Nhập mã bàn bạn bè gửi để tham gia ngay."), 13, MUTED);
+    hint.setPadding(0, 0, 0, dp(8));
+    body.addView(hint);
+    final EditText codeInput = input(body, I18n.t("Nhập mã bàn (VD: 482910)"), "", false);
+    codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+    codeInput.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(6) });
+    final Dialog[] holder = new Dialog[1];
+    Button join = primary(I18n.t("Vào bàn"), () -> {
+      String code = codeInput.getText().toString().trim();
+      if (!code.matches("[0-9]{4,6}")) {
+        say(I18n.t("Vui lòng nhập mã bàn hợp lệ."));
+        return;
+      }
+      if (holder[0] != null)
+        holder[0].dismiss();
+      startActivity(GameActivity.joinIntent(this, code));
+    });
+    body.addView(join);
+    holder[0] = new Sheet(this)
+        .setTitle(I18n.t("Vào bàn bằng mã"))
+        .setView(body)
+        .setNegativeButton(I18n.t("Đóng"), null)
+        .show();
+  }
+
+  private void openGameStatsSheet(JSONObject stats) {
+    int elo = stats != null ? stats.optInt("elo", 1200) : 1200;
+    int wins = stats != null ? stats.optInt("wins", 0) : 0;
+    int losses = stats != null ? stats.optInt("losses", 0) : 0;
+    int draws = stats != null ? stats.optInt("draws", 0) : 0;
+    int streak = stats != null ? stats.optInt("streak", 0) : 0;
+    int bestStreak = stats != null ? stats.optInt("bestStreak", 0) : 0;
+
+    LinearLayout body = column();
+    LinearLayout row1 = row();
+    row1.addView(gameStatTile(I18n.t("Điểm Elo"), String.valueOf(elo), ACCENT_TEXT), weightedStatLp(0, dp(4)));
+    row1.addView(gameStatTile(I18n.t("Trận thắng"), String.valueOf(wins), 0xff187a4b), weightedStatLp(dp(4), 0));
+    body.addView(row1, new LinearLayout.LayoutParams(-1, -2));
+
+    LinearLayout row2 = row();
+    row2.addView(gameStatTile(I18n.t("Chuỗi thắng"), String.valueOf(streak), 0xfff59e0b), weightedStatLp(0, dp(4)));
+    row2.addView(gameStatTile(I18n.t("Chuỗi cao nhất"), String.valueOf(bestStreak), TEXT), weightedStatLp(dp(4), 0));
+    LinearLayout.LayoutParams r2p = new LinearLayout.LayoutParams(-1, -2);
+    r2p.topMargin = dp(8);
+    body.addView(row2, r2p);
+
+    TextView record = KinnectText.tabular(label(
+        I18n.t("Tổng kết: ") + wins + " " + I18n.t("thắng") + " · " + draws + " " + I18n.t("hòa")
+            + " · " + losses + " " + I18n.t("thua"),
+        13, MUTED));
+    record.setGravity(Gravity.CENTER);
+    record.setPadding(0, dp(12), 0, dp(4));
+    body.addView(record, new LinearLayout.LayoutParams(-1, -2));
+
+    TextView note = label(I18n.t("Trò chơi giải trí tính điểm Elo · Không cá cược tiền thật."), 12, MUTED);
+    note.setGravity(Gravity.CENTER);
+    body.addView(note, new LinearLayout.LayoutParams(-1, -2));
+
+    new Sheet(this)
+        .setTitle(I18n.t("Thành tích Trò chơi"))
+        .setView(body)
+        .setNegativeButton(I18n.t("Đóng"), null)
+        .show();
+  }
+
+  private View gameStatTile(String title, String value, int valueColor) {
+    LinearLayout tile = column();
+    tile.setPadding(dp(14), dp(12), dp(14), dp(12));
+    tile.setBackground(background(SOFT, 16));
+    TextView lbl = label(title, 12, MUTED);
+    lbl.setPadding(0, 0, 0, dp(2));
+    tile.addView(lbl);
+    TextView val = KinnectText.tabular(label(value, 22, valueColor));
+    val.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
+    val.setPadding(0, 0, 0, 0);
+    tile.addView(val);
+    return tile;
+  }
+
+  private LinearLayout.LayoutParams weightedStatLp(int left, int right) {
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+    lp.leftMargin = left;
+    lp.rightMargin = right;
+    return lp;
+  }
+
+  private static JSONArray mergeGameCatalog(JSONArray serverGames) {
+    JSONArray merged = new JSONArray();
+    Set<String> ids = new HashSet<>();
+    for (int i = 0; i < serverGames.length(); i++) {
+      JSONObject game = serverGames.optJSONObject(i);
+      if (game != null && ids.add(game.optString("id")))
+        merged.put(game);
+    }
+    JSONArray bundled = defaultGamesCatalog();
+    for (int i = 0; i < bundled.length(); i++) {
+      JSONObject game = bundled.optJSONObject(i);
+      if (game != null && ids.add(game.optString("id")))
+        merged.put(game);
+    }
+    return merged;
+  }
+
+  private static JSONArray defaultGamesCatalog() {
+    JSONArray arr = new JSONArray();
+    try {
+      arr.put(new JSONObject().put("id", "caro").put("name", "Cờ Caro").put("category", "board")
+          .put("badge", "Phổ biến").put("minPlayers", 2).put("maxPlayers", 2)
+          .put("tagline", "Bàn 15×15 · Chặn 2 đầu chuẩn Việt Nam"));
+      arr.put(new JSONObject().put("id", "chess").put("name", "Cờ Vua").put("category", "board")
+          .put("badge", "Trí tuệ").put("minPlayers", 2).put("maxPlayers", 2)
+          .put("tagline", "Bàn 8×8 · Chuẩn FIDE đầy đủ"));
+      arr.put(new JSONObject().put("id", "ludo").put("name", "Cờ Cá Ngựa").put("category", "party")
+          .put("badge", "Vui nhộn").put("minPlayers", 2).put("maxPlayers", 4)
+          .put("tagline", "Xúc xắc 4 màu · Đá ngựa về chuồng"));
+      arr.put(new JSONObject().put("id", "othello").put("name", "Cờ Lật").put("category", "board")
+          .put("badge", "Chiến thuật").put("minPlayers", 2).put("maxPlayers", 2)
+          .put("tagline", "Bàn 8×8 · Lật quân đối thủ cực căng não"));
+      arr.put(new JSONObject().put("id", "connect4").put("name", "Nối 4").put("category", "party")
+          .put("badge", "Giải trí").put("minPlayers", 2).put("maxPlayers", 2)
+          .put("tagline", "Thả đĩa 7×6 · Nối 4 quân thẳng hàng để thắng"));
+      arr.put(new JSONObject().put("id", "g2048").put("name", "2048").put("category", "party")
+          .put("badge", "Giải đố").put("minPlayers", 1).put("maxPlayers", 1)
+          .put("tagline", "Vuốt 4 hướng ghép số · Chinh phục ô 2048"));
+      arr.put(new JSONObject().put("id", "mines").put("name", "Dò Mìn").put("category", "board")
+          .put("badge", "Trí tuệ").put("minPlayers", 1).put("maxPlayers", 1)
+          .put("tagline", "Bàn 9×9 · Mở ô an toàn, tránh 10 quả mìn"));
+      arr.put(new JSONObject().put("id", "snake").put("name", "Rắn Săn Mồi").put("category", "party")
+          .put("badge", "Cổ điển").put("minPlayers", 1).put("maxPlayers", 1)
+          .put("tagline", "Vuốt điều hướng · Ăn mồi tăng điểm kỷ lục"));
+      arr.put(new JSONObject().put("id", "coganh").put("name", "Cờ Gánh").put("category", "board")
+          .put("badge", "Dân gian").put("minPlayers", 1).put("maxPlayers", 2)
+          .put("tagline", "Bàn 5×5 · Gánh & vây bắt quân đối thủ"));
+      arr.put(new JSONObject().put("id", "oanquan").put("name", "Ô Ăn Quan").put("category", "board")
+          .put("badge", "Dân gian").put("minPlayers", 1).put("maxPlayers", 2)
+          .put("tagline", "Rải sỏi ăn quan · Đấu Bot hoặc 2 người"));
+      arr.put(new JSONObject().put("id", "hex").put("name", "Lục Giác").put("category", "board")
+          .put("badge", "Chiến thuật").put("minPlayers", 1).put("maxPlayers", 2)
+          .put("tagline", "Tổ ong 37 ô · Nhân bản & nhảy chiếm đất"));
+    } catch (JSONException ignored) {
+    }
+    return arr;
   }
 
   private LinearLayout settingsGroup() {
@@ -1975,16 +2893,19 @@ public class MainActivity extends Activity {
     r.setPadding(dp(14), dp(5), dp(14), dp(5));
     r.setBackground(pressable(CARD, 24)); // Góc bo 24 theo M3
     r.addView(settingsIcon(iconName, tint), new LinearLayout.LayoutParams(dp(36), dp(36)));
-    TextView t = label(title, 15, danger ? tint : TEXT); // Chữ to hơn
-    t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    TextView t = label(title, WebDesign.BODY, danger ? tint : TEXT);
+    t.setTag("group_row:title");
+    t.setTypeface(ApprovedTypography.medium(this));
     t.setPadding(dp(14), 0, 0, 0); // M3 text padding
-    t.setSingleLine(true);
+    t.setSingleLine(false);
+    t.setMaxLines(2);
     t.setEllipsize(android.text.TextUtils.TruncateAt.END);
     r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
     if (!danger)
       r.addView(icon("chevron_right", 20, MUTED), new LinearLayout.LayoutParams(dp(20), dp(20))); // Chevron to hơn
     r.setContentDescription(title);
     r.setOnClickListener(v -> action.run());
+    tactile(r);
     group.addView(r, new LinearLayout.LayoutParams(-1, -2));
     UiMetrics.enforceMinTouchTarget(r, 48);
   }
@@ -1997,7 +2918,10 @@ public class MainActivity extends Activity {
     LinearLayout list = settingsGroup();
     for (final String[] choice : choices)
       groupRow(list, selected.equals(choice[0]) ? "circle_check" : choice[1], choice[2], false, () -> {
-        getSharedPreferences("kinnect_settings", 0).edit().putString("theme", choice[0]).apply();
+        getSharedPreferences("kinnect_settings", 0).edit()
+            .putString("theme", choice[0])
+            .putString("reopen_screen", "appearance")
+            .commit();
         recreate();
       });
   }
@@ -2049,7 +2973,12 @@ public class MainActivity extends Activity {
         .show();
   }
 
+  private boolean twoFactorLoading;
+
   private void openTwoFactorDialog() {
+    if (twoFactorLoading)
+      return;
+    twoFactorLoading = true;
     request("GET", "/api/me/2fa", null, data -> {
       final boolean enabled = data.optBoolean("enabled");
       final boolean pending = data.optBoolean("pending");
@@ -2073,19 +3002,23 @@ public class MainActivity extends Activity {
             codeInput.setHint(I18n.t("Mã xác thực 6 chữ số"));
             codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
             pendBox.addView(chatNameWrap(codeInput));
+            final boolean[] enableBusy = { false };
             new Sheet(this).setTitle(I18n.t("Kích hoạt 2FA")).setView(pendBox)
                 .setAutoDismissPositive(false)
                 .setPositiveButton(I18n.t("Kích hoạt"), (d2, w2) -> {
+                  if (enableBusy[0])
+                    return;
                   String code = codeInput.getText().toString().trim();
                   if (code.length() < 6) {
                     say(I18n.t("Nhập mã xác thực 6 chữ số."));
                     return;
                   }
+                  enableBusy[0] = true;
                   request("POST", "/api/me/2fa/enable", json("code", code), enabledRes -> {
                     d2.dismiss();
                     say(I18n.t("Đã bật xác thực 2 bước (2FA)."));
                     openTwoFactorDialog();
-                  });
+                  }, () -> enableBusy[0] = false);
                 })
                 .setNegativeButton(I18n.t("Huỷ"), null).show();
           }));
@@ -2103,70 +3036,89 @@ public class MainActivity extends Activity {
             pwInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             pwForm.addView(chatNameWrap(pwInput));
           } else {
-            pwForm.addView(label(I18n.t("Tài khoản mạng xã hội chưa có mật khẩu (cần phiên đăng nhập gần đây)."), 13, MUTED));
+            pwForm.addView(
+                label(I18n.t("Tài khoản mạng xã hội chưa có mật khẩu (cần phiên đăng nhập gần đây)."), 13, MUTED));
           }
           final boolean[] setupBusy = { false };
           new Sheet(this).setTitle(I18n.t("Thiết lập 2FA")).setView(pwForm)
-            .setAutoDismissPositive(false)
-            .setPositiveButton(I18n.t("Tiếp tục"), (d, w) -> {
-              if (setupBusy[0]) return;
-              String pw = hasPwd ? pwInput.getText().toString() : "";
-              if (hasPwd && pw.isEmpty()) { say(I18n.t("Nhập mật khẩu hiện tại.")); return; }
-              setupBusy[0] = true;
-              request("POST", "/api/me/2fa/setup", json("password", pw), setup -> {
-                try { d.dismiss(); } catch (Exception ignored) {}
-                final String secret = setup.optString("secret");
-                final String otpauthUri = setup.optString("otpauthUri");
-                final JSONArray backupCodes = setup.optJSONArray("backupCodes");
-                LinearLayout step2 = column();
-                step2.addView(label(I18n.t("Thêm khóa bí mật này vào Google Authenticator / Authy rồi nhập mã 6 chữ số để kích hoạt:"), 13, MUTED));
-                TextView secretTv = label(secret, 15, TEXT);
-                secretTv.setTypeface(Typeface.MONOSPACE);
-                secretTv.setTextIsSelectable(true);
-                secretTv.setPadding(dp(10), dp(8), dp(10), dp(8));
-                secretTv.setBackground(background(SOFT, 10));
-                step2.addView(secretTv);
-                step2.addView(button(I18n.t("Sao chép khóa bí mật"), () -> {
-                  android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                  if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Kinnect 2FA Secret", secret));
-                  say(I18n.t("Đã sao chép khóa bí mật."));
-                }));
-                if (!otpauthUri.isEmpty()) {
-                  TextView uriTv = label(otpauthUri, 11, MUTED);
-                  uriTv.setTextIsSelectable(true);
-                  uriTv.setPadding(0, dp(4), 0, dp(4));
-                  step2.addView(uriTv);
-                  step2.addView(button(I18n.t("Sao chép liên kết OTPAuth"), () -> {
-                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Kinnect 2FA URI", otpauthUri));
-                    say(I18n.t("Đã sao chép liên kết OTPAuth."));
-                  }));
+              .setAutoDismissPositive(false)
+              .setPositiveButton(I18n.t("Tiếp tục"), (d, w) -> {
+                if (setupBusy[0])
+                  return;
+                String pw = hasPwd ? pwInput.getText().toString() : "";
+                if (hasPwd && pw.isEmpty()) {
+                  say(I18n.t("Nhập mật khẩu hiện tại."));
+                  return;
                 }
-                EditText codeInput = new KinnectInput(this);
-                styleChatName(codeInput);
-                codeInput.setHint(I18n.t("Mã xác thực 6 chữ số"));
-                codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
-                step2.addView(chatNameWrap(codeInput));
-                ScrollView sc = new ScrollView(this);
-                sc.addView(step2);
-                new Sheet(this).setTitle(I18n.t("Kích hoạt 2FA")).setView(sc)
-                    .setAutoDismissPositive(false)
-                    .setPositiveButton(I18n.t("Kích hoạt"), (d2, w2) -> {
-                      String code = codeInput.getText().toString().trim();
-                      if (code.length() < 6) {
-                        say(I18n.t("Nhập mã xác thực 6 chữ số."));
-                        return;
-                      }
-                      request("POST", "/api/me/2fa/enable", json("code", code), enabledRes -> {
-                        d2.dismiss();
-                        say(I18n.t("Đã bật xác thực 2 bước (2FA)."));
-                        showBackupCodesSheet(backupCodes, I18n.t("Mã dự phòng 2FA"), () -> openTwoFactorDialog());
-                      });
-                    })
-                    .setNegativeButton(I18n.t("Huỷ"), null).show();
-              }, () -> setupBusy[0] = false);
-            })
-            .setNegativeButton(I18n.t("Huỷ"), null).show();
+                setupBusy[0] = true;
+                request("POST", "/api/me/2fa/setup", json("password", pw), setup -> {
+                  try {
+                    d.dismiss();
+                  } catch (Exception ignored) {
+                  }
+                  final String secret = setup.optString("secret");
+                  final String otpauthUri = setup.optString("otpauthUri");
+                  final JSONArray backupCodes = setup.optJSONArray("backupCodes");
+                  LinearLayout step2 = column();
+                  step2.addView(label(
+                      I18n.t(
+                          "Thêm khóa bí mật này vào Google Authenticator / Authy rồi nhập mã 6 chữ số để kích hoạt:"),
+                      13, MUTED));
+                  TextView secretTv = label(secret, 15, TEXT);
+                  secretTv.setTypeface(Typeface.MONOSPACE);
+                  secretTv.setTextIsSelectable(true);
+                  secretTv.setPadding(dp(10), dp(8), dp(10), dp(8));
+                  secretTv.setBackground(background(SOFT, 10));
+                  step2.addView(secretTv);
+                  step2.addView(button(I18n.t("Sao chép khóa bí mật"), () -> {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(
+                        CLIPBOARD_SERVICE);
+                    if (cm != null)
+                      cm.setPrimaryClip(ClipData.newPlainText("Kinnect 2FA Secret", secret));
+                    say(I18n.t("Đã sao chép khóa bí mật."));
+                  }));
+                  if (!otpauthUri.isEmpty()) {
+                    TextView uriTv = label(otpauthUri, 11, MUTED);
+                    uriTv.setTextIsSelectable(true);
+                    uriTv.setPadding(0, dp(4), 0, dp(4));
+                    step2.addView(uriTv);
+                    step2.addView(button(I18n.t("Sao chép liên kết OTPAuth"), () -> {
+                      android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(
+                          CLIPBOARD_SERVICE);
+                      if (cm != null)
+                        cm.setPrimaryClip(ClipData.newPlainText("Kinnect 2FA URI", otpauthUri));
+                      say(I18n.t("Đã sao chép liên kết OTPAuth."));
+                    }));
+                  }
+                  EditText codeInput = new KinnectInput(this);
+                  styleChatName(codeInput);
+                  codeInput.setHint(I18n.t("Mã xác thực 6 chữ số"));
+                  codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
+                  step2.addView(chatNameWrap(codeInput));
+                  ScrollView sc = new ScrollView(this);
+                  sc.addView(step2);
+                  final boolean[] enableBusy = { false };
+                  new Sheet(this).setTitle(I18n.t("Kích hoạt 2FA")).setView(sc)
+                      .setAutoDismissPositive(false)
+                      .setPositiveButton(I18n.t("Kích hoạt"), (d2, w2) -> {
+                        if (enableBusy[0])
+                          return;
+                        String code = codeInput.getText().toString().trim();
+                        if (code.length() < 6) {
+                          say(I18n.t("Nhập mã xác thực 6 chữ số."));
+                          return;
+                        }
+                        enableBusy[0] = true;
+                        request("POST", "/api/me/2fa/enable", json("code", code), enabledRes -> {
+                          d2.dismiss();
+                          say(I18n.t("Đã bật xác thực 2 bước (2FA)."));
+                          showBackupCodesSheet(backupCodes, I18n.t("Mã dự phòng 2FA"), () -> openTwoFactorDialog());
+                        }, () -> enableBusy[0] = false);
+                      })
+                      .setNegativeButton(I18n.t("Huỷ"), null).show();
+                }, () -> setupBusy[0] = false);
+              })
+              .setNegativeButton(I18n.t("Huỷ"), null).show();
         }));
       } else {
         box.addView(button(I18n.t("Tạo lại mã dự phòng"), () -> {
@@ -2181,7 +3133,8 @@ public class MainActivity extends Activity {
             pwInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             form.addView(chatNameWrap(pwInput));
           } else {
-            form.addView(label(I18n.t("Tài khoản mạng xã hội chưa có mật khẩu (cần phiên đăng nhập gần đây)."), 13, MUTED));
+            form.addView(
+                label(I18n.t("Tài khoản mạng xã hội chưa có mật khẩu (cần phiên đăng nhập gần đây)."), 13, MUTED));
           }
           EditText codeInput = new KinnectInput(this);
           styleChatName(codeInput);
@@ -2189,19 +3142,27 @@ public class MainActivity extends Activity {
           form.addView(chatNameWrap(codeInput));
           final boolean[] regenBusy = { false };
           new Sheet(this).setTitle(I18n.t("Tạo lại mã dự phòng")).setView(form)
-            .setAutoDismissPositive(false)
-            .setPositiveButton(I18n.t("Tạo mã mới"), (d, w) -> {
-              if (regenBusy[0]) return;
-              String pw = hasPwd ? pwInput.getText().toString() : "", code = codeInput.getText().toString().trim();
-              if ((hasPwd && pw.isEmpty()) || code.isEmpty()) { say(I18n.t(hasPwd ? "Nhập đầy đủ mật khẩu và mã xác thực." : "Nhập mã xác thực 6 chữ số.")); return; }
-              regenBusy[0] = true;
-              request("POST", "/api/me/2fa/recovery", json("password", pw, "code", code), res -> {
-                try { d.dismiss(); } catch (Exception ignored) {}
-                say(I18n.t("Đã tạo bộ mã dự phòng mới."));
-                showBackupCodesSheet(res.optJSONArray("backupCodes"), I18n.t("Mã dự phòng mới"), () -> openTwoFactorDialog());
-              }, () -> regenBusy[0] = false);
-            })
-            .setNegativeButton(I18n.t("Huỷ"), null).show();
+              .setAutoDismissPositive(false)
+              .setPositiveButton(I18n.t("Tạo mã mới"), (d, w) -> {
+                if (regenBusy[0])
+                  return;
+                String pw = hasPwd ? pwInput.getText().toString() : "", code = codeInput.getText().toString().trim();
+                if ((hasPwd && pw.isEmpty()) || code.isEmpty()) {
+                  say(I18n.t(hasPwd ? "Nhập đầy đủ mật khẩu và mã xác thực." : "Nhập mã xác thực 6 chữ số."));
+                  return;
+                }
+                regenBusy[0] = true;
+                request("POST", "/api/me/2fa/recovery", json("password", pw, "code", code), res -> {
+                  try {
+                    d.dismiss();
+                  } catch (Exception ignored) {
+                  }
+                  say(I18n.t("Đã tạo bộ mã dự phòng mới."));
+                  showBackupCodesSheet(res.optJSONArray("backupCodes"), I18n.t("Mã dự phòng mới"),
+                      () -> openTwoFactorDialog());
+                }, () -> regenBusy[0] = false);
+              })
+              .setNegativeButton(I18n.t("Huỷ"), null).show();
         }));
         box.addView(button(I18n.t("Tắt 2FA"), () -> {
           if (mainDlg[0] != null)
@@ -2215,7 +3176,8 @@ public class MainActivity extends Activity {
             pwInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             form.addView(chatNameWrap(pwInput));
           } else {
-            form.addView(label(I18n.t("Tài khoản mạng xã hội chưa có mật khẩu (cần phiên đăng nhập gần đây)."), 13, MUTED));
+            form.addView(
+                label(I18n.t("Tài khoản mạng xã hội chưa có mật khẩu (cần phiên đăng nhập gần đây)."), 13, MUTED));
           }
           EditText codeInput = new KinnectInput(this);
           styleChatName(codeInput);
@@ -2223,24 +3185,31 @@ public class MainActivity extends Activity {
           form.addView(chatNameWrap(codeInput));
           final boolean[] disableBusy = { false };
           new Sheet(this).setTitle(I18n.t("Tắt xác thực 2 bước")).setView(form)
-            .setAutoDismissPositive(false)
-            .setPositiveButton(I18n.t("Tắt 2FA"), (d, w) -> {
-              if (disableBusy[0]) return;
-              String pw = hasPwd ? pwInput.getText().toString() : "", code = codeInput.getText().toString().trim();
-              if ((hasPwd && pw.isEmpty()) || code.isEmpty()) { say(I18n.t(hasPwd ? "Nhập đầy đủ mật khẩu và mã xác thực." : "Nhập mã xác thực 6 chữ số.")); return; }
-              disableBusy[0] = true;
-              request("POST", "/api/me/2fa/disable", json("password", pw, "code", code), res -> {
-                try { d.dismiss(); } catch (Exception ignored) {}
-                say(I18n.t("Đã tắt xác thực 2 bước."));
-                openTwoFactorDialog();
-              }, () -> disableBusy[0] = false);
-            })
-            .setNegativeButton(I18n.t("Huỷ"), null).show();
+              .setAutoDismissPositive(false)
+              .setPositiveButton(I18n.t("Tắt 2FA"), (d, w) -> {
+                if (disableBusy[0])
+                  return;
+                String pw = hasPwd ? pwInput.getText().toString() : "", code = codeInput.getText().toString().trim();
+                if ((hasPwd && pw.isEmpty()) || code.isEmpty()) {
+                  say(I18n.t(hasPwd ? "Nhập đầy đủ mật khẩu và mã xác thực." : "Nhập mã xác thực 6 chữ số."));
+                  return;
+                }
+                disableBusy[0] = true;
+                request("POST", "/api/me/2fa/disable", json("password", pw, "code", code), res -> {
+                  try {
+                    d.dismiss();
+                  } catch (Exception ignored) {
+                  }
+                  say(I18n.t("Đã tắt xác thực 2 bước."));
+                  openTwoFactorDialog();
+                }, () -> disableBusy[0] = false);
+              })
+              .setNegativeButton(I18n.t("Huỷ"), null).show();
         }));
       }
       mainDlg[0] = new Sheet(this).setTitle(I18n.t("Xác thực 2 bước (2FA)")).setView(box)
           .setNegativeButton(I18n.t("Đóng"), null).show();
-    });
+    }, () -> twoFactorLoading = false);
   }
 
   private void sessionsScreen() {
@@ -2285,7 +3254,7 @@ public class MainActivity extends Activity {
         topRow.addView(devBadge, new LinearLayout.LayoutParams(dp(40), dp(40)));
         LinearLayout infoCol = column();
         infoCol.setPadding(dp(12), 0, dp(8), 0);
-        TextView devTitle = label(lbl, 15, TEXT);
+        TextView devTitle = label(lbl, WebDesign.BODY, TEXT);
         devTitle.setTypeface(null, Typeface.BOLD);
         infoCol.addView(devTitle);
         String expLabel;
@@ -2313,7 +3282,14 @@ public class MainActivity extends Activity {
 
   private void recoveryEmailScreen() {
     accountPage(I18n.t("Email khôi phục"), () -> securityScreen());
+    final int generation = screen;
+    final View loading = loadingState(I18n.t("Đang tải…"));
+    content.addView(loading);
+    final boolean[] loaded = { false };
     request("GET", "/api/recovery/email", null, data -> {
+      loaded[0] = true;
+      if (loading.getParent() == content)
+        content.removeView(loading);
       LinearLayout panel = card();
       panel.addView(label(data.isNull("email") ? I18n.t("Chưa xác minh email khôi phục.")
           : I18n.t("Email đã xác minh: ") + data.optString("email"), 14, MUTED));
@@ -2335,37 +3311,72 @@ public class MainActivity extends Activity {
       sendCodeBtn[0] = primary(I18n.t("Gửi mã xác minh"), () -> {
         if (!sendCodeBtn[0].isEnabled())
           return;
+        final String targetEmail = email.getText().toString().trim();
+        if (targetEmail.isEmpty() || !targetEmail.contains("@")) {
+          say(I18n.t("Nhập địa chỉ email hợp lệ."));
+          return;
+        }
+        final String pwdVal = password == null ? "" : password.getText().toString();
+        if (hasPwd && pwdVal.isEmpty()) {
+          say(I18n.t("Nhập mật khẩu hiện tại."));
+          return;
+        }
         sendCodeBtn[0].setEnabled(false);
         sendCodeBtn[0].setAlpha(0.5f);
-        request("POST", "/api/recovery/email/start", json("email", email.getText().toString().trim(), "password",
-            password == null ? "" : password.getText().toString()), result -> {
-              panel.removeAllViews();
-              panel.addView(label(I18n.t("Nhập mã xác minh trong email của bạn."), 14, TEXT));
-              EditText code = input(panel, I18n.t("Mã xác minh"), "", false);
-              code.setInputType(InputType.TYPE_CLASS_NUMBER);
-              final Button[] verifyBtn = { null };
-              verifyBtn[0] = primary(I18n.t("Xác minh"), () -> {
-                if (!verifyBtn[0].isEnabled())
-                  return;
-                verifyBtn[0].setEnabled(false);
-                verifyBtn[0].setAlpha(0.5f);
-                request("POST", "/api/recovery/email/verify",
-                    json("challengeId", result.optString("challengeId"), "code", code.getText().toString().trim()),
-                    verified -> {
-                      say(I18n.t("Đã xác minh email."));
-                      recoveryEmailScreen();
-                    }, () -> {
-                      verifyBtn[0].setEnabled(true);
-                      verifyBtn[0].setAlpha(1f);
-                    });
-              });
-              panel.addView(verifyBtn[0]);
-            }, () -> {
-              sendCodeBtn[0].setEnabled(true);
-              sendCodeBtn[0].setAlpha(1f);
-            });
+        request("POST", "/api/recovery/email/start", json("email", targetEmail, "password", pwdVal), result -> {
+          final String[] challengeIdRef = { result.optString("challengeId") };
+          panel.removeAllViews();
+          panel.addView(label(I18n.t("Nhập mã xác minh trong email của bạn."), 14, TEXT));
+          EditText code = input(panel, I18n.t("Mã xác minh"), "", false);
+          code.setInputType(InputType.TYPE_CLASS_NUMBER);
+          final Button[] verifyBtn = { null };
+          verifyBtn[0] = primary(I18n.t("Xác minh"), () -> {
+            if (!verifyBtn[0].isEnabled())
+              return;
+            verifyBtn[0].setEnabled(false);
+            verifyBtn[0].setAlpha(0.5f);
+            request("POST", "/api/recovery/email/verify",
+                json("challengeId", challengeIdRef[0], "code", code.getText().toString().trim()),
+                verified -> {
+                  say(I18n.t("Đã xác minh email."));
+                  recoveryEmailScreen();
+                }, () -> {
+                  verifyBtn[0].setEnabled(true);
+                  verifyBtn[0].setAlpha(1f);
+                });
+          });
+          panel.addView(verifyBtn[0]);
+          final Button[] resendBtn = { null };
+          resendBtn[0] = button(I18n.t("Gửi lại mã"), () -> {
+            if (!resendBtn[0].isEnabled())
+              return;
+            resendBtn[0].setEnabled(false);
+            resendBtn[0].setAlpha(0.5f);
+            request("POST", "/api/recovery/email/start", json("email", targetEmail, "password", pwdVal),
+                resent -> {
+                  challengeIdRef[0] = resent.optString("challengeId");
+                  say(I18n.t("Đã gửi lại mã xác minh."));
+                }, () -> {
+                  resendBtn[0].setEnabled(true);
+                  resendBtn[0].setAlpha(1f);
+                });
+          });
+          panel.addView(resendBtn[0]);
+          panel.addView(button(I18n.t("Đổi email"), this::recoveryEmailScreen));
+        }, () -> {
+          sendCodeBtn[0].setEnabled(true);
+          sendCodeBtn[0].setAlpha(1f);
+        });
       });
       panel.addView(sendCodeBtn[0]);
+    }, () -> {
+      if (generation != screen || isFinishing() || isDestroyed() || loaded[0])
+        return;
+      if (loading.getParent() == content)
+        content.removeView(loading);
+      content.addView(emptyBlock("mail", I18n.t("Chưa tải được email khôi phục"),
+          I18n.t("Vui lòng kiểm tra kết nối và thử lại.")));
+      content.addView(button(I18n.t("Thử lại"), this::recoveryEmailScreen));
     });
   }
 
@@ -2379,16 +3390,17 @@ public class MainActivity extends Activity {
         View line = new View(this);
         line.setBackgroundColor(LINE);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 1);
-        lp.setMargins(dp(60), 0, dp(12), 0);
+        lp.setMargins(dp(60), 0, dp(16), 0);
         panel.addView(line, lp);
       }
       LinearLayout r = row();
-      r.setPadding(dp(10), dp(8), dp(8), dp(8));
-      r.setMinimumHeight(dp(64));
-      r.addView(settingsIcon(choice[2], ACCENT), new LinearLayout.LayoutParams(dp(38), dp(38)));
-      TextView t = label(I18n.t(choice[1]), 15, TEXT);
-      t.setPadding(dp(12), 0, dp(8), 0);
-      t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+      r.setPadding(dp(14), dp(8), dp(14), dp(8));
+      r.setMinimumHeight(Math.max(dp(56), UiMetrics.dpRaw(this, 48)));
+      r.setBackground(pressable(CARD, 24));
+      r.addView(settingsIcon(choice[2], ACCENT_TEXT), new LinearLayout.LayoutParams(dp(36), dp(36)));
+      TextView t = label(I18n.t(choice[1]), WebDesign.BODY, TEXT);
+      t.setPadding(dp(14), 0, dp(8), 0);
+      t.setTypeface(ApprovedTypography.medium(this));
       r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
       final Switch toggle = new Switch(this);
       toggle.setThumbTintList(new android.content.res.ColorStateList(
@@ -2406,6 +3418,7 @@ public class MainActivity extends Activity {
       r.addView(toggle, new LinearLayout.LayoutParams(-2, -2));
       UiMetrics.enforceMinTouchTarget(toggle, 48);
       r.setOnClickListener(v -> toggle.toggle());
+      tactile(r);
       panel.addView(r, new LinearLayout.LayoutParams(-1, -2));
       UiMetrics.enforceMinTouchTarget(r, 48);
     }
@@ -2430,17 +3443,32 @@ public class MainActivity extends Activity {
 
   private void settingsDetailRow(LinearLayout group, String glyph, String title, String subtitle, Runnable action) {
     groupRow(group, glyph, title, false, action);
-    LinearLayout row = (LinearLayout) group.getChildAt(group.getChildCount() - 1);
-    TextView heading = (TextView) row.getChildAt(1);
+    View last = group.getChildAt(group.getChildCount() - 1);
+    if (!(last instanceof LinearLayout))
+      return;
+    LinearLayout row = (LinearLayout) last;
+    View tagged = row.findViewWithTag("group_row:title");
+    TextView heading = tagged instanceof TextView ? (TextView) tagged : null;
+    if (heading == null) {
+      for (int i = 0; i < row.getChildCount(); i++) {
+        if (row.getChildAt(i) instanceof TextView) {
+          heading = (TextView) row.getChildAt(i);
+          break;
+        }
+      }
+    }
+    if (heading == null)
+      return;
+    int insertAt = row.indexOfChild(heading);
     row.removeView(heading);
     heading.setPadding(0, 0, 0, 0);
     LinearLayout labels = column();
-    labels.setPadding(dp(12), 0, dp(8), 0);
+    labels.setPadding(dp(14), 0, dp(8), 0);
     labels.addView(heading, new LinearLayout.LayoutParams(-1, -2));
-    TextView detail = label(subtitle, 12, MUTED);
+    TextView detail = label(subtitle, WebDesign.META, MUTED);
     detail.setPadding(0, dp(3), 0, 0);
     labels.addView(detail);
-    row.addView(labels, 1, new LinearLayout.LayoutParams(0, -2, 1));
+    row.addView(labels, insertAt, new LinearLayout.LayoutParams(0, -2, 1));
     row.setMinimumHeight(dp(68));
     row.setContentDescription(title + ". " + subtitle);
   }
@@ -2484,11 +3512,11 @@ public class MainActivity extends Activity {
         panel = card();
         panel.setPadding(dp(16), dp(12), dp(16), dp(12));
       }
-      TextView text = label(I18n.t(part[1]), heading ? 17 : 14, heading ? TEXT : MUTED);
+      TextView text = label(I18n.t(part[1]), heading ? WebDesign.SECTION : WebDesign.BODY, heading ? TEXT : MUTED);
       if (heading)
-        text.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        text.setTypeface(ApprovedTypography.medium(this));
       else {
-        text.setLineSpacing(dp(4), 1.1f);
+        text.setLineSpacing(0f, 1.25f);
         text.setTextIsSelectable(true);
       }
       panel.addView(text, new LinearLayout.LayoutParams(-1, -2));
@@ -2496,19 +3524,28 @@ public class MainActivity extends Activity {
   }
 
   private void helpScreen() {
+    if (me == null) {
+      auth(false);
+      return;
+    }
     accountPage(I18n.t("Trợ giúp và hỗ trợ"), this::openMeMenu);
     LinearLayout panel = settingsGroup();
     groupRow(panel, "flag", I18n.t("Báo sự cố"), false, () -> report("app", me.optString("id")));
-    groupRow(panel, "message_square", I18n.t("Trung tâm hỗ trợ"), false,
-        () -> request("GET", "/api/support", null, data -> {
-          JSONObject contact = data.optJSONObject("user");
-          if (contact != null)
-            chat(contact);
-          else
-            new Sheet(this).setTitle(I18n.t("Hỗ trợ Kinnect"))
-                .setMessage(I18n.t("Liên hệ riêng Mr Ánh: anhvn53@wru.vn. Không gửi mật khẩu hoặc OTP."))
-                .setPositiveButton(I18n.t("Đóng"), null).show();
-        }));
+    final boolean[] supportBusy = { false };
+    groupRow(panel, "message_square", I18n.t("Trung tâm hỗ trợ"), false, () -> {
+      if (supportBusy[0])
+        return;
+      supportBusy[0] = true;
+      request("GET", "/api/support", null, data -> {
+        JSONObject contact = data.optJSONObject("user");
+        if (contact != null)
+          chat(contact);
+        else
+          new Sheet(this).setTitle(I18n.t("Hỗ trợ Kinnect"))
+              .setMessage(I18n.t("Liên hệ bộ phận hỗ trợ trực tiếp trong ứng dụng. Không gửi mật khẩu hoặc OTP."))
+              .setPositiveButton(I18n.t("Đóng"), null).show();
+      }, () -> supportBusy[0] = false);
+    });
     groupRow(panel, "shield_check", I18n.t("Chính sách quyền riêng tư"), false,
         () -> nativeDocument("privacy", this::helpScreen));
     groupRow(panel, "users_round", I18n.t("Quy tắc cộng đồng"), false,
@@ -2516,7 +3553,9 @@ public class MainActivity extends Activity {
     groupRow(panel, "shield_check", I18n.t("An toàn trẻ em"), false,
         () -> nativeDocument("child-safety", this::helpScreen));
     groupRow(panel, "file_text", I18n.t("Giấy phép phần mềm"), false, () -> showSoftwareLicenses());
-    panel.addView(label(I18n.t("Mr Ánh · Hỗ trợ và quyền riêng tư: anhvn53@wru.vn"), 12, MUTED));
+    TextView foot = label(I18n.t("Kinnect · Hỗ trợ và quyền riêng tư trong ứng dụng"), 12, MUTED);
+    foot.setPadding(dp(6), dp(4), dp(6), dp(8));
+    content.addView(foot);
   }
 
   private void showSoftwareLicenses() {
@@ -2530,7 +3569,7 @@ public class MainActivity extends Activity {
       content.setTextIsSelectable(true);
       panel.addView(content);
     } catch (Exception error) {
-      panel.addView(label("Xem https://app.kinnect.io.vn/third-party-notices.txt", 14, TEXT));
+      panel.addView(label(I18n.t("Xem thêm tại") + " https://app.kinnect.io.vn/third-party-notices.txt", 14, TEXT));
     }
   }
 
@@ -2551,13 +3590,14 @@ public class MainActivity extends Activity {
       return;
     lastToastMessage = text;
     lastToastAt = toastNow;
-    final ViewGroup host = findViewById(android.R.id.content);
+    final ViewGroup sheetHost = Sheet.topDecor(this);
+    final ViewGroup host = sheetHost != null ? sheetHost : findViewById(android.R.id.content);
     if (host == null) {
       Toast.makeText(this, text, Toast.LENGTH_SHORT).show();
       return;
     }
-    if (toastView != null)
-      host.removeView(toastView);
+    if (toastView != null && toastView.getParent() instanceof ViewGroup)
+      ((ViewGroup) toastView.getParent()).removeView(toastView);
     String lower = text.toLowerCase(Locale.ROOT);
     boolean error = lower.startsWith("không") || lower.contains("lỗi") || lower.startsWith("cần")
         || lower.startsWith("vui lòng") || lower.contains("chưa") || lower.startsWith("nhập")
@@ -2577,34 +3617,51 @@ public class MainActivity extends Activity {
     mark.addView(icon(ok ? "check" : error ? "circle_help" : "bell", 16, WHITE),
         new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
     pill.addView(mark, new LinearLayout.LayoutParams(dp(28), dp(28))); // Chấm biểu tượng tròn
-    TextView msg = label(text, 14, TEXT);
-    msg.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    TextView msg = label(text, 13, TEXT);
+    msg.setTypeface(ApprovedTypography.medium(this));
     msg.setPadding(dp(12), 0, 0, 0);
     msg.setMaxLines(3);
     pill.addView(msg, new LinearLayout.LayoutParams(-2, -2));
     FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
     android.view.WindowInsets insets = host.getRootWindowInsets();
-    // Material You Snackbar thường ở phía dưới (hoặc đỉnh tuỳ trường hợp), đặt cách
-    // đáy
-    lp.bottomMargin = (insets == null ? dp(24) : Math.max(insets.getSystemWindowInsetBottom(), dp(24))) + dp(80);
+    int sysBottom = insets == null ? dp(24) : Math.max(insets.getSystemWindowInsetBottom(), dp(24));
+    lp.bottomMargin = sheetHost != null ? sysBottom : sysBottom + dp(80);
     lp.leftMargin = dp(16);
     lp.rightMargin = dp(16);
     host.addView(pill, lp);
     toastView = pill;
-    pill.setAlpha(0f);
-    pill.setTranslationY(dp(16)); // Slide up
-    pill.animate().alpha(1f).translationY(0).setDuration(250)
-        .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    final boolean animateToast = UiMotion.enabled(this);
+    if (animateToast) {
+      pill.setAlpha(0f);
+      pill.setTranslationY(dp(16));
+      pill.animate().alpha(1f).translationY(0).setDuration(250)
+          .setInterpolator(new android.view.animation.DecelerateInterpolator()).start();
+    }
     final View shown = pill;
-    pill.setOnClickListener(
-        v -> v.animate().alpha(0f).setDuration(150).withEndAction(() -> host.removeView(v)).start());
+    pill.setOnClickListener(v -> {
+      if (animateToast)
+        v.animate().alpha(0f).setDuration(150).withEndAction(() -> {
+          if (v.getParent() instanceof ViewGroup)
+            ((ViewGroup) v.getParent()).removeView(v);
+        }).start();
+      else if (v.getParent() instanceof ViewGroup)
+        ((ViewGroup) v.getParent()).removeView(v);
+    });
     pill.postDelayed(() -> {
-      if (shown.getParent() != null)
-        shown.animate().alpha(0f).translationY(dp(12)).setDuration(220).withEndAction(() -> {
-          host.removeView(shown);
+      if (shown.getParent() instanceof ViewGroup) {
+        if (animateToast) {
+          shown.animate().alpha(0f).translationY(dp(12)).setDuration(220).withEndAction(() -> {
+            if (shown.getParent() instanceof ViewGroup)
+              ((ViewGroup) shown.getParent()).removeView(shown);
+            if (toastView == shown)
+              toastView = null;
+          }).start();
+        } else {
+          ((ViewGroup) shown.getParent()).removeView(shown);
           if (toastView == shown)
             toastView = null;
-        }).start();
+        }
+      }
     }, error ? 3500 : 2500);
   }
 
@@ -2664,7 +3721,8 @@ public class MainActivity extends Activity {
           }
           boolean isPasswordVerify = path != null
               && (path.startsWith("/api/me/2fa/") || path.equals("/api/recovery/email/start")
-                  || path.equals("/api/admin/ai/credentials") || path.equals("/api/me/password"));
+                  || path.equals("/api/admin/ai/credentials") || path.equals("/api/me/password")
+                  || path.equals("/api/me/account-deletion"));
           if (status == 401 && me != null && !isPasswordVerify) {
             handleUnauthorized();
           }
@@ -2759,8 +3817,7 @@ public class MainActivity extends Activity {
     if (root.getChildCount() > 1)
       root.getChildAt(1).setVisibility(View.GONE);
     root.setBackgroundColor(BG);
-    getWindow().setStatusBarColor(BG);
-    getWindow().setNavigationBarColor(BG);
+    UiMetrics.styleSystemBars(this, BG, BG, !WebTheme.isDark(this));
     content.setPadding(0, 0, 0, dp(24));
     content.addView(authHero(), new LinearLayout.LayoutParams(-1, dp(88)));
     LinearLayout body = column();
@@ -2772,7 +3829,7 @@ public class MainActivity extends Activity {
     home.setGravity(Gravity.CENTER_VERTICAL);
     home.addView(icon("arrow_left", 18, TEXT), new LinearLayout.LayoutParams(dp(18), dp(18)));
     TextView homeText = label(I18n.t("Trang chủ"), 14, TEXT);
-    homeText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    homeText.setTypeface(ApprovedTypography.medium(this));
     homeText.setPadding(dp(8), 0, 0, 0);
     home.addView(homeText);
     home.setPadding(0, dp(8), dp(12), dp(8));
@@ -2789,7 +3846,7 @@ public class MainActivity extends Activity {
     langChip.setBackground(outlined(CARD, 99));
     langChip.addView(icon("globe", 14, ACCENT_TEXT), new LinearLayout.LayoutParams(dp(14), dp(14)));
     TextView langLabel = label(I18n.current().equals("en") ? "EN" : "VI", 12, TEXT);
-    langLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+    langLabel.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     langLabel.setPadding(dp(5), 0, 0, 0);
     langChip.addView(langLabel);
     langChip.setContentDescription(I18n.t("Tiếng Việt / English"));
@@ -2798,10 +3855,10 @@ public class MainActivity extends Activity {
     body.addView(topNav, new LinearLayout.LayoutParams(-1, -2));
 
     TextView title = label(register ? I18n.t("Bắt đầu kết nối của bạn.") : I18n.t("Chào bạn trở lại!"), 27, TEXT);
-    title.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+    title.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     title.setPadding(0, dp(10), 0, dp(2));
     body.addView(title);
-    TextView caption = welcomeText(register ? I18n.t("Tạo tài khoản để chia sẻ và gặp người cùng tần số.")
+    TextView caption = welcomeText(register ? I18n.t("Tạo tài khoản để kết nối và trò chuyện cùng bạn bè.")
         : I18n.t("Đăng nhập để tiếp tục những kết nối của bạn."), 14, MUTED, false);
     caption.setPadding(0, dp(6), 0, dp(14));
     body.addView(caption);
@@ -2837,7 +3894,7 @@ public class MainActivity extends Activity {
     UiMetrics.enforceMinTouchTarget(box, 48);
     if (!register) {
       TextView forgotLink = label(I18n.t("Quên mật khẩu?"), 13, ACCENT_TEXT);
-      forgotLink.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+      forgotLink.setTypeface(ApprovedTypography.medium(this));
       forgotLink.setGravity(Gravity.CENTER_VERTICAL);
       forgotLink.setPadding(dp(8), dp(10), 0, dp(10));
       forgotLink.setOnClickListener(v -> forgot());
@@ -2857,7 +3914,7 @@ public class MainActivity extends Activity {
       privacyRow.addView(privacyAgree, new LinearLayout.LayoutParams(0, -2, 1));
       UiMetrics.enforceMinTouchTarget(privacyAgree, 48);
       TextView policyLink = label(I18n.t("Xem chính sách"), 12, ACCENT_TEXT);
-      policyLink.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+      policyLink.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
       policyLink.setGravity(Gravity.CENTER_VERTICAL);
       policyLink.setPadding(dp(8), dp(8), 0, dp(8));
       policyLink.setOnClickListener(v -> nativeDocument("privacy", () -> auth(true)));
@@ -2927,7 +3984,7 @@ public class MainActivity extends Activity {
       TextView already = label(I18n.t("Đã có tài khoản?"), 13, MUTED);
       inlineSwap.addView(already);
       TextView loginNow = label(I18n.t("Đăng nhập ngay"), 13, ACCENT_TEXT);
-      loginNow.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+      loginNow.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
       loginNow.setGravity(Gravity.CENTER);
       loginNow.setPadding(dp(6), dp(8), dp(6), dp(8));
       loginNow.setOnClickListener(v -> auth(false));
@@ -2959,6 +4016,8 @@ public class MainActivity extends Activity {
         || (error != null && (error.contains("2 lớp") || error.contains("2 bước") || error.contains("2FA"))));
   }
 
+  private boolean twoFactorInFlight = false;
+
   private void promptTwoFactorAction(final int generation, final String endpoint, final JSONObject basePayload,
       final EditText passwordField, final String errorMessage) {
     if (generation != screen || isDestroyed())
@@ -2975,13 +4034,18 @@ public class MainActivity extends Activity {
     styleChatName(otpInput);
     otpInput.setHint(I18n.t("Mã 6 số hoặc mã dự phòng"));
     wrap.addView(chatNameWrap(otpInput));
+    final boolean[] submitted = { false };
     new Sheet(this).setTitle(I18n.t("Xác thực 2 lớp (2FA)")).setView(wrap)
         .setPositiveButton(I18n.t("Xác nhận"), (d, w) -> {
+          if (submitted[0] || twoFactorInFlight)
+            return;
           String code = otpInput.getText().toString().trim();
           if (code.isEmpty()) {
             promptTwoFactorAction(generation, endpoint, basePayload, passwordField, I18n.t("Nhập mã xác thực 2 lớp."));
             return;
           }
+          submitted[0] = true;
+          twoFactorInFlight = true;
           JSONObject payload;
           try {
             payload = new JSONObject(basePayload.toString());
@@ -2990,6 +4054,7 @@ public class MainActivity extends Activity {
             payload = json("totpCode", code);
           }
           api.call("POST", endpoint, payload, (d2, e2, s2) -> {
+            twoFactorInFlight = false;
             if (generation != screen || isDestroyed())
               return;
             if (e2 != null) {
@@ -3013,7 +4078,7 @@ public class MainActivity extends Activity {
     LinearLayout hero = welcomeBrand();
     hero.setPadding(dp(22), dp(20), dp(22), dp(10));
     hero.setBackgroundColor(BG);
-    TextView tagline = welcomeText(I18n.t("Sống đúng mình."), 12, MUTED, false);
+    TextView tagline = welcomeText(I18n.t("Kết nối theo cách của bạn."), 12, MUTED, false);
     hero.addView(tagline);
     return hero;
   }
@@ -3083,9 +4148,13 @@ public class MainActivity extends Activity {
   }
 
   private LinearLayout authButton(String iconName, String text, boolean filled) {
+    return authButton(iconName, text, filled, true, 1);
+  }
+
+  private LinearLayout authButton(String iconName, String text, boolean filled, boolean flexText, int maxLines) {
     LinearLayout b = row();
     b.setGravity(Gravity.CENTER);
-    b.setPadding(dp(8), 0, dp(8), 0);
+    b.setPadding(dp(10), 0, dp(10), 0);
     b.setMinimumHeight(UiMetrics.dpRaw(this, 48));
     b.setMinimumWidth(UiMetrics.dpRaw(this, 48));
     if (filled) {
@@ -3097,17 +4166,23 @@ public class MainActivity extends Activity {
     int color = filled ? WHITE : TEXT;
     if (iconName != null)
       b.addView(icon(iconName, 16, color), new LinearLayout.LayoutParams(dp(16), dp(16)));
-    TextView t = label(text, 14, color);
-    t.setSingleLine(true);
-    t.setMaxLines(1);
+    TextView t = label(text, WebDesign.LABEL, color);
+    t.setTypeface(filled ? ApprovedTypography.font(this, Typeface.BOLD) : ApprovedTypography.medium(this));
+    t.setSingleLine(maxLines == 1);
+    t.setMaxLines(maxLines);
     t.setEllipsize(android.text.TextUtils.TruncateAt.END);
-    t.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
     t.setGravity(Gravity.CENTER);
-    t.setTypeface(Typeface.create("sans-serif-medium", filled ? Typeface.BOLD : Typeface.NORMAL));
     t.setPadding(iconName == null ? 0 : dp(6), 0, 0, 0);
-    b.addView(t);
+    t.setAutoSizeTextTypeUniformWithConfiguration(11, WebDesign.LABEL, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+    if (flexText)
+      b.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+    else
+      b.addView(t,
+          new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     b.setContentDescription(text);
     b.setClickable(true);
+    tactile(b);
+    UiMetrics.enforceMinTouchTarget(b, 48);
     return b;
   }
 
@@ -3158,7 +4233,8 @@ public class MainActivity extends Activity {
   }
 
   private void navigate(String next) {
-    headerActive = next.equals("inbox") ? "inbox" : "";
+    headerActive = next.equals("inbox") ? "inbox"
+        : next.equals("bell") || next.equals("notifications") ? "bell" : next.equals("friends") ? "friends" : "";
     history.clear();
     subBack = null;
     currentPage = () -> navigate(next);
@@ -3167,11 +4243,16 @@ public class MainActivity extends Activity {
       ensureCalls();
       activity();
     }
-    tab = next;
+    if (!next.equals("inbox") && !next.equals("notifications") && !next.equals("bell") && !next.equals("friends"))
+      tab = next;
     shell(
         next.equals("inbox")
             ? I18n.t("Tin nhắn")
-            : "",
+            : (next.equals("notifications") || next.equals("bell"))
+                ? I18n.t("Thông báo")
+                : next.equals("friends")
+                    ? I18n.t("Bạn bè")
+                    : "",
         true);
     onTabRoot = true;
     if (next.equals("shorts"))
@@ -3182,6 +4263,10 @@ public class MainActivity extends Activity {
       feed();
     if (next.equals("inbox"))
       inbox();
+    if (next.equals("notifications") || next.equals("bell"))
+      notificationsContent();
+    if (next.equals("friends"))
+      friendsContent(friendsCount > 0 ? "incoming" : "friends");
     if (next.equals("profile"))
       profile();
     if (next.equals("profile_albums"))
@@ -3265,11 +4350,10 @@ public class MainActivity extends Activity {
     for (final String[] item : sorts) {
       boolean active = discoverSort.equals(item[0]);
       TextView t = label(I18n.t(item[1]), 13, active ? ACCENT_TEXT : TEXT);
-      t.setTypeface(Typeface.create(active ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+      t.setTypeface(active ? ApprovedTypography.medium(this) : ApprovedTypography.font(this, Typeface.NORMAL));
       t.setGravity(Gravity.CENTER);
       t.setSingleLine(false);
       t.setMaxLines(2);
-      t.setIncludeFontPadding(false);
       t.setPadding(dp(3), 0, dp(3), 0);
       if (active) {
         t.setBackground(background(CARD, 11));
@@ -3319,6 +4403,17 @@ public class MainActivity extends Activity {
     final View clearWrap = UiMetrics.wrapMinTouchTarget(this, clearSearch, 48);
     clearWrap.setVisibility(nearQuery.trim().isEmpty() ? View.GONE : View.VISIBLE);
     searchBox.addView(clearWrap);
+    searchInput.addTextChangedListener(new android.text.TextWatcher() {
+      public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+      }
+
+      public void onTextChanged(CharSequence s, int start, int before, int count) {
+      }
+
+      public void afterTextChanged(android.text.Editable s) {
+        clearWrap.setVisibility(s == null || s.toString().trim().isEmpty() ? View.GONE : View.VISIBLE);
+      }
+    });
     searchInput.setOnEditorActionListener((v, actionId, event) -> {
       if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
           || (event != null && event.getKeyCode() == android.view.KeyEvent.KEYCODE_ENTER
@@ -3369,7 +4464,8 @@ public class MainActivity extends Activity {
         caption.setPadding(0, 0, 0, 0);
         caption.setSingleLine(false);
         caption.setMaxLines(2);
-        caption.setIncludeFontPadding(false);
+        caption
+            .setTypeface(selected ? ApprovedTypography.medium(this) : ApprovedTypography.font(this, Typeface.NORMAL));
         caption.setAutoSizeTextTypeUniformWithConfiguration(9, 12, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
         button.addView(caption, new LinearLayout.LayoutParams(-1, -1));
       }
@@ -3439,11 +4535,12 @@ public class MainActivity extends Activity {
         LinearLayout summary = row();
         summary.setGravity(Gravity.CENTER_VERTICAL);
         summary.setPadding(0, dp(2), 0, dp(10));
-        TextView count = label(String.format(Locale.US, I18n.t("%d kết quả cho '%s'"), users.length(), query.trim()), 13,
+        TextView count = label(String.format(Locale.US, I18n.t("%d kết quả cho '%s'"), users.length(), query.trim()),
+            13,
             MUTED);
         summary.addView(count, new LinearLayout.LayoutParams(0, -2, 1));
         TextView showAll = label(I18n.t("Xem tất cả"), 12, ACCENT_TEXT);
-        showAll.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        showAll.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
         showAll.setGravity(Gravity.CENTER);
         showAll.setPadding(dp(10), dp(6), dp(10), dp(6));
         showAll.setBackground(pressable(PRIMARY_SOFT, 99));
@@ -3492,7 +4589,7 @@ public class MainActivity extends Activity {
     empty.addView(bubble, new LinearLayout.LayoutParams(dp(64), dp(64)));
     TextView t = label(discoverSort.equals("following") ? I18n.t("Chưa theo dõi ai") : I18n.t("Chưa tìm thấy ai"), 17,
         TEXT);
-    t.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+    t.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     t.setGravity(Gravity.CENTER);
     t.setPadding(0, dp(14), 0, dp(2));
     empty.addView(t);
@@ -3502,7 +4599,7 @@ public class MainActivity extends Activity {
         13, MUTED);
     s.setGravity(Gravity.CENTER);
     empty.addView(s, new LinearLayout.LayoutParams(-1, -2));
-    LinearLayout all = authButton("users_round", I18n.t("Xem tất cả"), true);
+    LinearLayout all = authButton("users_round", I18n.t("Xem tất cả"), true, false, 1);
     all.setPadding(dp(18), 0, dp(18), 0);
     all.setOnClickListener(v -> {
       nearQuery = "";
@@ -3563,7 +4660,7 @@ public class MainActivity extends Activity {
 
   private View nearTile(JSONObject u) {
     FrameLayout tile = new SquarePeopleTile();
-    tile.setBackground(background(SOFT, 14));
+    tile.setBackground(outlined(SOFT, 16));
     tile.setClipToOutline(true);
     ImageView photo = new ImageView(this);
     String path = u.optString("avatar", "");
@@ -3610,7 +4707,7 @@ public class MainActivity extends Activity {
       pin.setImageDrawable(WebIcons.load(this, "map_pin"));
       pin.setImageTintList(android.content.res.ColorStateList.valueOf(0xddffffff));
       distRow.addView(pin, new LinearLayout.LayoutParams(dp(10), dp(10)));
-      TextView km = label(distance, 11, 0xf2ffffff);
+      TextView km = KinnectText.tabular(label(distance, 11, 0xf2ffffff));
       km.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
       km.setPadding(dp(3), 0, 0, dp(1));
       distRow.addView(km);
@@ -3641,6 +4738,7 @@ public class MainActivity extends Activity {
         nearScrollY = ((ScrollView) content.getParent()).getScrollY();
       person(u);
     });
+    tactile(tile);
     return tile;
   }
 
@@ -3649,7 +4747,7 @@ public class MainActivity extends Activity {
   }
 
   private EditText[] filterRange(LinearLayout form, String title, String unit, int min, int max) {
-    form.addView(label(title + " (" + unit + ")", 14, TEXT));
+    form.addView(label(title + " (" + unit + ")", WebDesign.LABEL, TEXT));
     LinearLayout pair = row();
     form.addView(pair);
     LinearLayout left = column(), right = column();
@@ -3659,6 +4757,8 @@ public class MainActivity extends Activity {
     pair.addView(right, rp);
     EditText low = input(left, I18n.t("Từ"), min == 0 ? "" : String.valueOf(min), false),
         high = input(right, I18n.t("Đến"), max == 0 ? "" : String.valueOf(max), false);
+    low.setTextSize(13);
+    high.setTextSize(13);
     low.setInputType(2);
     high.setInputType(2);
     return new EditText[] { low, high };
@@ -3674,13 +4774,14 @@ public class MainActivity extends Activity {
   }
 
   private Spinner filterChoice(LinearLayout form, String title, String[] choices, String selected) {
-    form.addView(label(title, 14, TEXT));
+    form.addView(label(title, WebDesign.LABEL, TEXT));
     Spinner field = new Spinner(this);
     field.setAdapter(new ArrayAdapter<String>(this, android.R.layout.simple_spinner_dropdown_item, choices) {
       @Override
       public View getView(int position, View view, ViewGroup parent) {
         TextView text = (TextView) super.getView(position, view, parent);
         text.setText(I18n.t(getItem(position)));
+        text.setTextSize(13);
         return text;
       }
 
@@ -3688,6 +4789,7 @@ public class MainActivity extends Activity {
       public View getDropDownView(int position, View view, ViewGroup parent) {
         TextView text = (TextView) super.getDropDownView(position, view, parent);
         text.setText(I18n.t(getItem(position)));
+        text.setTextSize(13);
         return text;
       }
     });
@@ -3710,25 +4812,18 @@ public class MainActivity extends Activity {
     final EditText[] heights = all || only.equals("height")
         ? filterRange(form, I18n.t("Chiều cao"), "cm", nearMinHeight, nearMaxHeight)
         : null;
-    String[] genders = { "Tất cả", "Nam", "Nữ", "Nam chuyển giới", "Nữ chuyển giới", "Phi nhị nguyên", "Linh hoạt giới",
-        "Vô giới", "Khác" };
+    String[] genders = { "Tất cả", "Nam", "Nữ" };
     final Spinner gender = all || only.equals("gender") ? filterChoice(form, I18n.t("Giới tính"), genders, nearGender)
         : null;
-    String[] orientations = { "Tất cả", "Gay / Đồng tính nam", "Lesbian / Đồng tính nữ", "Song tính / Bisexual",
-        "Toàn tính / Pansexual", "Vô tính / Asexual", "Dị tính", "Queer", "Á tính / Demisexual", "Đang tìm hiểu",
-        "Khác" };
-    final Spinner orientation = all ? filterChoice(form, I18n.t("Xu hướng tính dục"), orientations, nearOrientation)
-        : null;
-    String[] roles = { "Tất cả", "Top", "Bottom", "Vers", "Vers Top", "Vers Bottom", "Side", "Femme", "Masc / Butch",
-        "Androgynous", "Stem", "Đang tìm hiểu", "Khác" };
-    final Spinner community = all ? filterChoice(form, I18n.t("Vai trò tự mô tả"), roles, nearCommunityRole) : null;
     String[] intents = { "Tất cả", "Trò chuyện", "Kết bạn", "Hẹn hò" };
     final Spinner intent = all ? filterChoice(form, I18n.t("Mục đích kết nối"), intents, nearIntent) : null;
     CheckBox online = new CheckBox(this);
     online.setText(I18n.t("Đang online"));
+    online.setTextSize(13);
     online.setChecked(nearOnline);
     CheckBox recent = new CheckBox(this);
     recent.setText(I18n.t("Hoạt động gần đây"));
+    recent.setTextSize(13);
     recent.setChecked(nearRecent);
     if (all) {
       form.addView(online);
@@ -3780,10 +4875,8 @@ public class MainActivity extends Activity {
         if (gender != null)
           nearGender = gender.getSelectedItemPosition() == 0 ? "" : genders[gender.getSelectedItemPosition()];
         if (all) {
-          nearOrientation = orientation.getSelectedItemPosition() == 0 ? ""
-              : orientations[orientation.getSelectedItemPosition()];
-          nearCommunityRole = community.getSelectedItemPosition() == 0 ? ""
-              : roles[community.getSelectedItemPosition()];
+          nearOrientation = "";
+          nearCommunityRole = "";
           nearIntent = intent.getSelectedItemPosition() == 0 ? "" : intents[intent.getSelectedItemPosition()];
           nearOnline = online.isChecked();
           nearRecent = recent.isChecked();
@@ -3827,7 +4920,7 @@ public class MainActivity extends Activity {
     }
     c.addView(photo, new LinearLayout.LayoutParams(-1, dp(68)));
     TextView name = label(u.optString("name"), 14, TEXT);
-    name.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+    name.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     name.setGravity(Gravity.CENTER);
     name.setSingleLine(true);
     name.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -3846,8 +4939,8 @@ public class MainActivity extends Activity {
       km.setPadding(dp(8), dp(2), dp(8), dp(2));
       km.setBackground(background(PRIMARY_SOFT, 99));
       km.addView(icon("map_pin", 11, ACCENT_TEXT), new LinearLayout.LayoutParams(dp(11), dp(11)));
-      TextView kt = label(distance, 11, ACCENT_TEXT);
-      kt.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+      TextView kt = KinnectText.tabular(label(distance, 11, ACCENT_TEXT));
+      kt.setTypeface(ApprovedTypography.medium(this));
       kt.setPadding(dp(3), 0, 0, 0);
       km.addView(kt);
       LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(-2, -2);
@@ -4019,7 +5112,8 @@ public class MainActivity extends Activity {
                   extra.isEmpty() ? category : category + ": " + extra),
               data -> {
                 if (blockSwitch != null && blockSwitch.isChecked())
-                  request("POST", "/api/users/" + id + "/block", json(), ignored -> {});
+                  request("POST", "/api/users/" + id + "/block", json(), ignored -> {
+                  });
                 say(I18n.t("Đã gửi báo cáo để quản trị viên xem xét."));
               });
         })
@@ -4215,7 +5309,7 @@ public class MainActivity extends Activity {
     head.addView(back, new LinearLayout.LayoutParams(dp(80), raw48));
     UiMetrics.enforceMinTouchTarget(back, 48);
     TextView title = label(I18n.t("Bài viết mới"), 18, TEXT);
-    title.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+    title.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     title.setPadding(0, 0, 0, 0);
     title.setGravity(Gravity.CENTER);
     head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
@@ -4233,7 +5327,7 @@ public class MainActivity extends Activity {
     LinearLayout t = column();
     t.setPadding(dp(12), 0, 0, 0);
     TextView n = label(me.optString("name"), 15, TEXT);
-    n.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    n.setTypeface(ApprovedTypography.medium(this));
     t.addView(n);
     final String[] visibility = { "public" };
     final LinearLayout vis = row();
@@ -4359,11 +5453,10 @@ public class MainActivity extends Activity {
       final int index = i;
       boolean on = i == selected;
       TextView tab = label(I18n.t(labels[i]), 13, on ? ACCENT_TEXT : TEXT);
-      tab.setTypeface(Typeface.create(on ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+      tab.setTypeface(on ? ApprovedTypography.medium(this) : ApprovedTypography.font(this, Typeface.NORMAL));
       tab.setGravity(Gravity.CENTER);
       tab.setSingleLine(false);
       tab.setMaxLines(2);
-      tab.setIncludeFontPadding(false);
       tab.setPadding(dp(3), 0, dp(3), 0);
       if (on) {
         tab.setBackground(background(CARD, 11));
@@ -4388,7 +5481,7 @@ public class MainActivity extends Activity {
     e.setContentDescription(hint);
     e.setTextColor(TEXT);
     e.setHintTextColor(MUTED);
-    e.setTextSize(15);
+    e.setTextSize(14);
     e.setSingleLine(true);
     e.setBackground(null);
     e.setPadding(dp(10), 0, 0, 0);
@@ -4724,7 +5817,7 @@ public class MainActivity extends Activity {
     r.addView(face, new LinearLayout.LayoutParams(dp(50), dp(50)));
     LinearLayout t = column();
     t.setPadding(dp(12), 0, dp(8), 0);
-    TextView n = label(title, 16, TEXT);
+    TextView n = label(title, 14, TEXT);
     n.setTypeface(null, Typeface.BOLD);
     n.setSingleLine(true);
     n.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -4736,7 +5829,7 @@ public class MainActivity extends Activity {
       n.setCompoundDrawables(pinDrawable, null, null, null);
       n.setCompoundDrawablePadding(dp(5));
     }
-    TextView s2 = label(subtitle, 14, unread > 0 ? TEXT : MUTED);
+    TextView s2 = label(subtitle, 12, unread > 0 ? TEXT : MUTED);
     s2.setTypeface(null, unread > 0 ? Typeface.BOLD : Typeface.NORMAL);
     s2.setSingleLine(true);
     s2.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -4815,34 +5908,7 @@ public class MainActivity extends Activity {
   }
 
   private View loadingState(String message) {
-    LinearLayout state = column();
-    state.setPadding(dp(16), dp(18), dp(16), dp(16));
-    for (int i = 0; i < 4; i++) {
-      View line = new View(this);
-      line.setBackground(background(SOFT, 8));
-      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(i == 3 ? dp(170) : -1, dp(12));
-      lp.topMargin = dp(10);
-      state.addView(line, lp);
-    }
-    TextView caption = label(message, 12, MUTED);
-    caption.setGravity(Gravity.CENTER);
-    caption.setPadding(0, dp(12), 0, 0);
-    state.addView(caption);
-    android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofFloat(state, View.ALPHA, 0.45f, 1f);
-    pulse.setDuration(900);
-    pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
-    pulse.setRepeatCount(android.animation.ValueAnimator.INFINITE);
-    pulse.start();
-    state.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-      public void onViewAttachedToWindow(View v) {
-      }
-
-      public void onViewDetachedFromWindow(View v) {
-        pulse.cancel();
-      }
-    });
-    state.setTag("loading");
-    return state;
+    return UiMotion.skeletonList(this, 2, message == null ? "" : decodeEntities(message));
   }
 
   private void profile() {
@@ -4906,8 +5972,13 @@ public class MainActivity extends Activity {
     image
         .setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[] { PRIMARY_SOFT, SOFT }));
     cover.addView(image, new FrameLayout.LayoutParams(-1, -1));
-    if (!user.optString("cover").isEmpty() && !user.isNull("cover"))
-      loadImage(user.optString("cover"), image);
+    final String coverUrl = (!user.optString("cover").isEmpty() && !user.isNull("cover")) ? user.optString("cover")
+        : "";
+    final Runnable profileBack = self ? () -> navigate("profile") : () -> person(user);
+    if (!coverUrl.isEmpty()) {
+      loadImage(coverUrl, image);
+      cover.setOnClickListener(v -> openPhoto(coverUrl, profileBack));
+    }
     View coverShade = new View(this);
     coverShade.setBackground(
         new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0x00000000, 0x55000000 }));
@@ -4932,12 +6003,36 @@ public class MainActivity extends Activity {
     holder.setPadding(dp(4), dp(4), dp(4), dp(4));
     holder.setBackground(background(CARD, 99));
     ImageView face = avatar(user, holder, 88);
-    if (self)
-      face.setOnClickListener(v -> pickAvatar());
+    final String avatarUrl = (!user.optString("avatar").isEmpty() && !user.isNull("avatar")) ? user.optString("avatar")
+        : "";
+    if (self) {
+      face.setOnClickListener(v -> {
+        if (avatarUrl.isEmpty()) {
+          pickAvatar();
+          return;
+        }
+        LinearLayout opts = column();
+        final android.app.Dialog[] sheetRef = { null };
+        opts.addView(button(I18n.t("Xem ảnh đại diện"), () -> {
+          if (sheetRef[0] != null)
+            sheetRef[0].dismiss();
+          openPhoto(avatarUrl, profileBack);
+        }));
+        opts.addView(button(I18n.t("Đổi ảnh đại diện"), () -> {
+          if (sheetRef[0] != null)
+            sheetRef[0].dismiss();
+          pickAvatar();
+        }));
+        sheetRef[0] = new Sheet(this).setTitle(I18n.t("Ảnh đại diện")).setView(opts)
+            .setNegativeButton(I18n.t("Đóng"), null).show();
+      });
+    } else if (!avatarUrl.isEmpty()) {
+      face.setOnClickListener(v -> openPhoto(avatarUrl, profileBack));
+    }
     identity.addView(holder, new LinearLayout.LayoutParams(dp(96), dp(96)));
     LinearLayout name = column();
     name.setPadding(dp(12), dp(28), 0, dp(3));
-    TextView title = label(user.optString("name"), 20, TEXT);
+    TextView title = label(user.optString("name"), 18, TEXT);
     title.setTypeface(null, Typeface.BOLD);
     name.addView(title);
     name.addView(label("@" + user.optString("username"), 12, MUTED));
@@ -4959,18 +6054,19 @@ public class MainActivity extends Activity {
           : friendship.equals("outgoing") ? "Đã gửi" : friendship.equals("incoming") ? "Chấp nhận" : "Kết bạn";
       LinearLayout friend = authButton(
           friendship.equals("friends") || friendship.equals("outgoing") ? "user_check" : "user_plus", friendLabel,
-          !friendship.equals("friends") && !friendship.equals("outgoing"));
+          !friendship.equals("friends") && !friendship.equals("outgoing"), true, 2);
       friend.setContentDescription(
           friendship.equals("outgoing") ? I18n.t("Đã gửi lời mời kết bạn. Nhấn để huỷ lời mời") : friendLabel);
       friend.setOnClickListener(v -> profileFriendAction(user));
       actions.addView(friend, new LinearLayout.LayoutParams(0, btnH, 1));
-      LinearLayout message = authButton("message_square", I18n.t("Nhắn tin"), false);
+      LinearLayout message = authButton("message_square", I18n.t("Nhắn tin"), false, true, 2);
       message.setOnClickListener(v -> chat(user));
       LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(0, btnH, 1);
       gap.leftMargin = dp(8);
       actions.addView(message, gap);
       View more = roundAction("ellipsis", I18n.t("Tuỳ chọn hồ sơ"), false, () -> profileOptions(user));
-      LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(UiMetrics.dpRaw(this, 48), UiMetrics.dpRaw(this, 48));
+      LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(UiMetrics.dpRaw(this, 48),
+          UiMetrics.dpRaw(this, 48));
       mp.leftMargin = dp(8);
       more.setLayoutParams(mp);
       actions.addView(more);
@@ -5081,7 +6177,7 @@ public class MainActivity extends Activity {
     panel.setBackground(outlined(CARD, 16));
     panel.setPadding(dp(16), dp(16), dp(16), dp(16));
     LinearLayout heading = row();
-    TextView title = label(I18n.t("Giới thiệu"), 18, TEXT);
+    TextView title = label(I18n.t("Giới thiệu"), WebDesign.SECTION, TEXT);
     title.setTypeface(null, Typeface.BOLD);
     heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
     heading.addView(icon("globe", 14, MUTED), new LinearLayout.LayoutParams(dp(14), dp(14)));
@@ -5102,13 +6198,15 @@ public class MainActivity extends Activity {
     }
     String[][] fields = { { "age", "Tuổi", " tuổi" }, { "city", "Nơi sống", "" }, { "height", "Chiều cao", " cm" },
         { "weight", "Cân nặng", " kg" }, { "occupation", "Nghề nghiệp", "" }, { "school", "Trường học", "" },
-        { "gender", "Bản dạng giới", "" }, { "orientation", "Xu hướng", "" },
-        { "communityRole", "Vai trò cộng đồng", "" }, { "pronouns", "Cách xưng hô", "" },
+        { "gender", "Giới tính", "" },
         { "relationshipRole", "Tình trạng quan hệ", "" }, { "lookingFor", "Mong muốn", "" } };
+    boolean hasField = false;
     for (String[] field : fields) {
       String value = user.isNull(field[0]) ? "" : user.optString(field[0]).trim();
       if (value.isEmpty() || value.equals("0"))
         continue;
+      if (hasField)
+        panel.addView(divider());
       LinearLayout item = column();
       item.setPadding(0, dp(12), 0, dp(12));
       item.addView(label(I18n.t(field[1]), 12, MUTED));
@@ -5118,7 +6216,7 @@ public class MainActivity extends Activity {
       text.setPadding(0, dp(5), 0, 0);
       item.addView(text);
       panel.addView(item);
-      panel.addView(divider());
+      hasField = true;
       filled = true;
     }
     JSONArray interests = user.optJSONArray("interests");
@@ -5168,7 +6266,11 @@ public class MainActivity extends Activity {
 
   private final java.util.concurrent.ExecutorService previewLoader = java.util.concurrent.Executors
       .newFixedThreadPool(2);
-  private final android.util.LruCache<String, Bitmap> videoPreviews=new android.util.LruCache<String,Bitmap>(4096){protected int sizeOf(String key,Bitmap value){return Math.max(1,value.getAllocationByteCount()/1024);}};
+  private final android.util.LruCache<String, Bitmap> videoPreviews = new android.util.LruCache<String, Bitmap>(4096) {
+    protected int sizeOf(String key, Bitmap value) {
+      return Math.max(1, value.getAllocationByteCount() / 1024);
+    }
+  };
 
   private void loadVideoPreview(JSONObject video, ImageView target) {
     if (video == null)
@@ -5265,7 +6367,7 @@ public class MainActivity extends Activity {
         TextView item = (TextView) controls.getChildAt(i);
         boolean active = i == selected[0];
         item.setTextColor(active ? ACCENT_TEXT : TEXT);
-        item.setTypeface(Typeface.create(active ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+        item.setTypeface(active ? ApprovedTypography.medium(this) : ApprovedTypography.font(this, Typeface.NORMAL));
         item.setBackground(active ? background(CARD, 11) : pressable(SOFT, 11));
         item.setElevation(active ? dp(1) : 0);
         item.setSelected(active);
@@ -5309,7 +6411,8 @@ public class MainActivity extends Activity {
             tile.addView(preview, new FrameLayout.LayoutParams(-1, -1));
             loadVideoPreview(videos.optJSONObject(i), preview);
             tile.addView(icon("play", 26, WHITE), new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
-            TextView dur = label(Math.round(videos.optJSONObject(i).optDouble("duration")) + "s", 11, WHITE);
+            TextView dur = KinnectText
+                .tabular(label(Math.round(videos.optJSONObject(i).optDouble("duration")) + "s", 11, WHITE));
             FrameLayout.LayoutParams dp2 = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
             dp2.setMargins(dp(8), 0, 0, dp(6));
             tile.addView(dur, dp2);
@@ -5319,6 +6422,7 @@ public class MainActivity extends Activity {
               shortRows = videos;
               showShort(index);
             });
+            tactile(tile);
             int w = (getResources().getDisplayMetrics().widthPixels - dp(48)) / 3;
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, w * 16 / 10, 1);
             lp.setMargins(i % 3 == 0 ? 0 : dp(3), dp(3), i % 3 == 2 ? 0 : dp(3), dp(3));
@@ -5344,8 +6448,8 @@ public class MainActivity extends Activity {
           lock.addView(icon("lock_keyhole", 18, ACCENT_TEXT),
               new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
           privateRow.addView(lock, new LinearLayout.LayoutParams(dp(36), dp(36)));
-          TextView pl = label(own ? I18n.t("Ảnh riêng tư") : I18n.t("Album riêng tư"), 15, TEXT);
-          pl.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+          TextView pl = label(own ? I18n.t("Ảnh riêng tư") : I18n.t("Album riêng tư"), WebDesign.BODY, TEXT);
+          pl.setTypeface(ApprovedTypography.medium(this));
           pl.setPadding(dp(12), 0, 0, 0);
           privateRow.addView(pl, new LinearLayout.LayoutParams(0, -2, 1));
           privateRow.addView(icon("chevron_right", 17, MUTED), new LinearLayout.LayoutParams(dp(17), dp(17)));
@@ -5413,9 +6517,32 @@ public class MainActivity extends Activity {
   }
 
   private void privateAlbum(final JSONObject owner) {
+    privateAlbum(owner, null);
+  }
+
+  private void privateAlbum(final JSONObject owner, final Runnable back) {
+    if (me == null) {
+      auth(false);
+      return;
+    }
+    if (owner == null) {
+      if (back != null)
+        back.run();
+      else
+        openMeMenu();
+      return;
+    }
+    final Runnable onBack = back != null ? back : () -> person(owner);
     final boolean mine = owner.optString("id").equals(me.optString("id"));
-    accountHeader(I18n.t("Ảnh riêng tư"), () -> person(owner), false);
+    accountHeader(I18n.t("Ảnh riêng tư"), onBack, false);
+    final int generation = screen;
+    final View loading = loadingState(I18n.t("Đang tải…"));
+    content.addView(loading);
+    final boolean[] loaded = { false };
     request("GET", "/api/users/" + owner.optString("id") + "/private", null, data -> {
+      loaded[0] = true;
+      if (loading.getParent() == content)
+        content.removeView(loading);
       String status = data.optString("status");
       TextView note = label(I18n.t("Chỉ người được cấp quyền mới xem được ảnh trong album này."), 13, MUTED);
       note.setPadding(0, dp(2), 0, dp(10));
@@ -5427,7 +6554,7 @@ public class MainActivity extends Activity {
             : I18n.t("Gửi yêu cầu để chủ album cấp quyền xem ảnh."), 14, MUTED));
         Button ask = primary(status.equals("pending") ? I18n.t("Đang chờ duyệt") : I18n.t("Yêu cầu xem ảnh"),
             () -> request("POST", "/api/users/" + owner.optString("id") + "/private/request", json(),
-                result -> privateAlbum(owner)));
+                result -> privateAlbum(owner, onBack)));
         ask.setEnabled(!status.equals("pending"));
         content.addView(ask);
         return;
@@ -5463,7 +6590,7 @@ public class MainActivity extends Activity {
             loadImage(url, image);
           tile.setOnClickListener(v -> {
             if (!url.isEmpty())
-              openPhoto(url, () -> privateAlbum(owner));
+              openPhoto(url, () -> privateAlbum(owner, onBack));
           });
           if (mine) {
             FrameLayout del = new FrameLayout(this);
@@ -5471,7 +6598,7 @@ public class MainActivity extends Activity {
             del.addView(icon("trash", 15, WHITE), new FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER));
             del.setContentDescription(I18n.t("Xoá ảnh"));
             del.setOnClickListener(v -> confirm(I18n.t("Xoá ảnh riêng tư này?"), () -> request("DELETE",
-                "/api/me/private-photos/" + photo.optString("id"), json(), result -> privateAlbum(owner))));
+                "/api/me/private-photos/" + photo.optString("id"), json(), result -> privateAlbum(owner, onBack))));
             del.setLayoutParams(new FrameLayout.LayoutParams(dp(28), dp(28)));
             FrameLayout.LayoutParams dpDel = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END);
             dpDel.setMargins(0, dp(2), dp(2), 0);
@@ -5498,20 +6625,39 @@ public class MainActivity extends Activity {
                   action.equals("grant") ? I18n.t("Đồng ý")
                       : action.equals("deny") ? I18n.t("Từ chối") : I18n.t("Thu hồi"),
                   () -> request("POST", "/api/me/private/requests/" + user.optString("id"), json("action", action),
-                      changed -> privateAlbum(owner))));
+                      changed -> privateAlbum(owner, onBack))));
           }
           if (requests == null || requests.length() == 0)
             content.addView(label(I18n.t("Chưa có yêu cầu xem ảnh."), 14, MUTED));
         });
+    }, () -> {
+      if (generation != screen || isFinishing() || isDestroyed() || loaded[0])
+        return;
+      if (loading.getParent() == content)
+        content.removeView(loading);
+      content.addView(emptyBlock("image_lock", I18n.t("Chưa tải được album riêng tư"),
+          I18n.t("Vui lòng kiểm tra kết nối và thử lại.")));
+      content.addView(button(I18n.t("Thử lại"), () -> privateAlbum(owner, onBack)));
     });
   }
 
   private ImageView profileEditorAvatar;
 
   private void editProfile() {
+    if (me == null) {
+      auth(false);
+      return;
+    }
     remember("edit-profile", () -> editProfile());
     accountPage(I18n.t("Chỉnh sửa hồ sơ"), () -> navigate("profile"), false);
+    final int generation = screen;
+    final View loading = loadingState(I18n.t("Đang tải hồ sơ…"));
+    content.addView(loading);
+    final boolean[] loaded = { false };
     request("GET", "/api/me", null, data -> {
+      loaded[0] = true;
+      if (loading.getParent() == content)
+        content.removeView(loading);
       JSONObject fresh = data.optJSONObject("user");
       if (fresh != null) {
         String prevAvatar = me == null ? "" : me.optString("avatar", "");
@@ -5550,7 +6696,8 @@ public class MainActivity extends Activity {
       LinearLayout.LayoutParams lhp = new LinearLayout.LayoutParams(dp(15), dp(15));
       lhp.leftMargin = dp(4);
       visHint.addView(lockHint, lhp);
-      TextView visHintText = label(I18n.t("Chạm biểu tượng công khai hoặc khóa để chọn thông tin hiển thị."), 12, MUTED);
+      TextView visHintText = label(I18n.t("Chạm biểu tượng công khai hoặc khóa để chọn thông tin hiển thị."), 12,
+          MUTED);
       visHintText.setPadding(dp(8), 0, 0, 0);
       visHint.addView(visHintText, new LinearLayout.LayoutParams(0, -2, 1));
       content.addView(visHint, new LinearLayout.LayoutParams(-1, -2));
@@ -5563,28 +6710,16 @@ public class MainActivity extends Activity {
       fields.put("interests", profileEditorField(about, "interests", I18n.t("Sở thích"), visibility, null, 320, false));
       addProfileTags(about, fields.get("interests"), new String[] { "Nhiếp ảnh", "Du lịch", "Âm nhạc", "Đọc sách",
           "Thể thao", "Ẩm thực", "Phim ảnh", "Công nghệ", "Nghệ thuật", "Thiên nhiên", "Game", "Thú cưng" }, 10);
-      LinearLayout identity = profileEditorGroup("user_round", I18n.t("Bản thân và cách xưng hô"), false);
+      LinearLayout identity = profileEditorGroup("user_round", I18n.t("Thông tin cơ bản"), false);
       fields.put("gender",
           profileEditorField(
-              identity, "gender", I18n.t("Bản dạng giới"), visibility, new String[] { "Nam", "Nữ", "Nam chuyển giới",
-                  "Nữ chuyển giới", "Phi nhị nguyên", "Linh hoạt giới", "Vô giới", "Đang tìm hiểu", "Khác" },
+              identity, "gender", I18n.t("Giới tính"), visibility, new String[] { "Nam", "Nữ" },
               60, false));
       fields.put("height",
           profileEditorField(identity, "height", I18n.t("Chiều cao (cm)"), visibility, null, 3, false));
       fields.get("height").setInputType(2);
       fields.put("weight", profileEditorField(identity, "weight", I18n.t("Cân nặng (kg)"), visibility, null, 3, false));
       fields.get("weight").setInputType(2);
-      fields.put("orientation", profileEditorField(identity, "orientation", I18n.t("Xu hướng tính dục"), visibility,
-          new String[] { "Dị tính", "Gay / Đồng tính nam", "Lesbian / Đồng tính nữ", "Song tính / Bisexual",
-              "Toàn tính / Pansexual", "Vô tính / Asexual", "Queer", "Á tính / Demisexual", "Đang tìm hiểu", "Khác" },
-          60, false));
-      fields.put("communityRole",
-          profileEditorField(identity, "communityRole", I18n.t("Vai trò tự mô tả (tùy chọn)"), visibility,
-              new String[] { "Top", "Bottom", "Vers", "Vers Top", "Vers Bottom", "Side", "Femme", "Masc / Butch",
-                  "Androgynous", "Stem", "Đang tìm hiểu", "Khác" },
-              60, false));
-      fields.put("pronouns", profileEditorField(identity, "pronouns", I18n.t("Cách xưng hô"), visibility,
-          new String[] { "Anh", "Chị", "Em", "Bạn", "Họ / They" }, 30, false));
       LinearLayout connection = profileEditorGroup("users_round", I18n.t("Kết nối và cuộc sống"), false);
       fields.put("relationshipRole",
           profileEditorField(connection, "relationshipRole", I18n.t("Tình trạng quan hệ"), visibility,
@@ -5637,6 +6772,14 @@ public class MainActivity extends Activity {
       LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, Math.max(dp(48), UiMetrics.dpRaw(this, 48)));
       sp.topMargin = dp(14);
       content.addView(save, sp);
+    }, () -> {
+      if (generation != screen || isFinishing() || isDestroyed() || loaded[0])
+        return;
+      if (loading.getParent() == content)
+        content.removeView(loading);
+      content.addView(emptyBlock("user_round", I18n.t("Chưa tải được hồ sơ"),
+          I18n.t("Vui lòng kiểm tra kết nối và thử lại.")));
+      content.addView(button(I18n.t("Thử lại"), this::editProfile));
     });
   }
 
@@ -5645,13 +6788,12 @@ public class MainActivity extends Activity {
     LinearLayout head = row(), body = column();
     head.setGravity(Gravity.CENTER_VERTICAL);
     head.addView(icon(iconName, 20, ACCENT_TEXT), new LinearLayout.LayoutParams(dp(20), dp(20)));
-    TextView caption = label(title, 15, TEXT);
+    TextView caption = label(title, WebDesign.SECTION, TEXT);
     caption.setTypeface(null, Typeface.BOLD);
     caption.setPadding(dp(10), 0, 0, 0);
     caption.setGravity(Gravity.CENTER_VERTICAL);
     caption.setSingleLine(false);
     caption.setMaxLines(2);
-    caption.setIncludeFontPadding(false);
     caption.setEllipsize(android.text.TextUtils.TruncateAt.END);
     head.addView(caption, new LinearLayout.LayoutParams(0, Math.max(dp(44), UiMetrics.dpRaw(this, 48)), 1));
     final ImageView arrow = icon(expanded ? "chevron_up" : "chevron_down", 18, MUTED);
@@ -5699,29 +6841,38 @@ public class MainActivity extends Activity {
     if (choices != null) {
       setProfileChoice(field, value);
       field.setFocusable(false);
-      field.setOnClickListener(v -> new Sheet(this).setTitle(I18n.t(title)).setItemIcon("circle_check")
-          .setItems(I18n.items(choices), (d, w) -> setProfileChoice(field, choices[w]))
-          .setNeutralButton(I18n.t("Để trống"), (d, w) -> setProfileChoice(field, "")).show());
-    }
-    if (choices != null)
-      head.addView(roundAction("chevron_down", I18n.t("Chọn ") + title.toLowerCase(Locale.ROOT), false, () -> {
+      final Runnable openPicker = () -> {
         String[] labels = new String[choices.length + 1];
         labels[0] = "Không muốn tiết lộ";
         System.arraycopy(choices, 0, labels, 1, choices.length);
         new Sheet(this).setTitle(I18n.t(title)).setItemIcon("circle_check")
-            .setItems(I18n.items(labels), (d, w) -> setProfileChoice(field, w == 0 ? "" : choices[w - 1])).show();
-      }));
+            .setItems(I18n.items(labels), (d, w) -> setProfileChoice(field, w == 0 ? "" : choices[w - 1]))
+            .setNeutralButton(I18n.t("Để trống"), (d, w) -> setProfileChoice(field, "")).show();
+      };
+      field.setOnClickListener(v -> openPicker.run());
+      head.addView(roundAction("chevron_down", I18n.t("Chọn ") + title.toLowerCase(Locale.ROOT), false, openPicker));
+    }
     if (!key.equals("name")) {
       final String sharedKey = key.equals("birthDate") ? "age" : key;
       FrameLayout toggle = new FrameLayout(this);
+      final FrameLayout[] toggleWrap = { null };
       final Runnable draw = () -> {
         boolean shared = visibility.optBoolean(sharedKey, true);
         toggle.removeAllViews();
         toggle.addView(icon(shared ? "globe" : "lock_keyhole", 18, shared ? ACCENT_TEXT : MUTED),
             new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
-        toggle.setContentDescription((shared ? I18n.t("Ẩn ") : I18n.t("Công khai "))
-            + (key.equals("birthDate") ? I18n.t("tuổi") : title.toLowerCase(Locale.ROOT)));
-        toggle.setTooltipText(shared ? I18n.t("Đang công khai") : I18n.t("Chỉ mình tôi"));
+        String desc = (shared ? I18n.t("Ẩn ") : I18n.t("Công khai "))
+            + (key.equals("birthDate") ? I18n.t("tuổi") : title.toLowerCase(Locale.ROOT));
+        String tip = shared ? I18n.t("Đang công khai") : I18n.t("Chỉ mình tôi");
+        if (toggleWrap[0] != null) {
+          toggleWrap[0].setContentDescription(desc);
+          toggleWrap[0].setTooltipText(tip);
+          toggle.setContentDescription(null);
+          toggle.setTooltipText(null);
+        } else {
+          toggle.setContentDescription(desc);
+          toggle.setTooltipText(tip);
+        }
       };
       draw.run();
       toggle.setBackground(pressable(CARD, 99));
@@ -5733,7 +6884,9 @@ public class MainActivity extends Activity {
         draw.run();
       });
       toggle.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
-      head.addView(UiMetrics.wrapMinTouchTarget(this, toggle, 48));
+      toggleWrap[0] = UiMetrics.wrapMinTouchTarget(this, toggle, 48);
+      head.addView(toggleWrap[0]);
+      draw.run();
     }
     int at = into.indexOfChild(field);
     into.addView(head, at);
@@ -5755,7 +6908,7 @@ public class MainActivity extends Activity {
         Calendar latest = Calendar.getInstance();
         latest.add(Calendar.YEAR, -18);
         picker.getDatePicker().setMaxDate(latest.getTimeInMillis());
-        picker.setButton(DialogInterface.BUTTON_NEUTRAL, "Để trống", (d, w) -> field.setText(""));
+        picker.setButton(DialogInterface.BUTTON_NEUTRAL, I18n.t("Để trống"), (d, w) -> field.setText(""));
         picker.show();
       });
     }
@@ -5838,7 +6991,14 @@ public class MainActivity extends Activity {
 
   private void blocks() {
     accountHeader(I18n.t("Người đã chặn"), () -> settings(), false);
+    final int generation = screen;
+    final View loading = loadingState(I18n.t("Đang tải…"));
+    content.addView(loading);
+    final boolean[] loaded = { false };
     request("GET", "/api/blocks", null, data -> {
+      loaded[0] = true;
+      if (loading.getParent() == content)
+        content.removeView(loading);
       JSONArray users = data.optJSONArray("users");
       for (int i = 0; users != null && i < users.length(); i++) {
         JSONObject u = users.optJSONObject(i);
@@ -5851,28 +7011,37 @@ public class MainActivity extends Activity {
       }
       if (users == null || users.length() == 0)
         content.addView(
-            label(I18n.t("Bạn chưa chặn ai."), 16, MUTED));
+            label(I18n.t("Bạn chưa chặn ai."), WebDesign.BODY, MUTED));
+    }, () -> {
+      if (generation != screen || isFinishing() || isDestroyed() || loaded[0])
+        return;
+      if (loading.getParent() == content)
+        content.removeView(loading);
+      content.addView(emptyBlock("user_block", I18n.t("Chưa tải được danh sách đã chặn"),
+          I18n.t("Vui lòng kiểm tra kết nối và thử lại.")));
+      content.addView(button(I18n.t("Thử lại"), this::blocks));
     });
   }
 
   private void toggleNotifications() {
     if ("bell".equals(headerActive)) {
       headerActive = "";
-      navigate(tab.isEmpty() ? "feed" : tab);
+      navigate("feed");
     } else {
-      notificationsScreen();
+      navigate("notifications");
     }
   }
 
   private void notifications() {
-    notificationsScreen();
+    navigate("notifications");
   }
 
   private void notificationsScreen() {
-    headerActive = "bell";
-    remember("notifications", this::notificationsScreen);
+    navigate("notifications");
+  }
+
+  private void notificationsContent() {
     badgesAt = 0;
-    shell(I18n.t("Thông báo"), true);
     if (headActions != null)
       headActions.addView(roundAction("check", I18n.t("Đánh dấu tất cả đã đọc"), false,
           () -> request("POST", "/api/notifications", json("scope", "social"), d -> {
@@ -5884,8 +7053,8 @@ public class MainActivity extends Activity {
       LinearLayout summaryRow = row();
       summaryRow.setGravity(Gravity.CENTER_VERTICAL);
       summaryRow.setPadding(0, dp(2), 0, dp(8));
-      TextView unreadBadge = label(bellCount + " " + I18n.t("chưa đọc"), 12, ACCENT_TEXT);
-      unreadBadge.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+      TextView unreadBadge = KinnectText.tabular(label(bellCount + " " + I18n.t("chưa đọc"), 11, ACCENT_TEXT));
+      unreadBadge.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
       unreadBadge.setPadding(dp(10), dp(4), dp(10), dp(4));
       unreadBadge.setBackground(background(PRIMARY_SOFT, 99));
       summaryRow.addView(unreadBadge, new LinearLayout.LayoutParams(-2, -2));
@@ -5927,9 +7096,9 @@ public class MainActivity extends Activity {
           sb.append(noticeText(n.optString("kind")));
           line.setText(sb);
           line.setTextColor(TEXT);
-          line.setTextSize(15);
+          line.setTextSize(14);
           t.addView(line);
-          t.addView(label(ago(n.optLong("created")), 12, n.optInt("seen") == 0 ? ACCENT_TEXT : MUTED));
+          t.addView(label(ago(n.optLong("created")), 11, n.optInt("seen") == 0 ? ACCENT_TEXT : MUTED));
           r.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
           if (n.optInt("seen") == 0) {
             View dot = new View(this);
@@ -5984,7 +7153,7 @@ public class MainActivity extends Activity {
       navigate("inbox");
       return;
     }
-    if (kind.equals("group_message")) {
+    if (kind.equals("group_message") || kind.equals("group_call")) {
       if (ref.isEmpty()) {
         navigate("inbox");
         return;
@@ -6095,7 +7264,7 @@ public class MainActivity extends Activity {
       loaded[0] = true;
       state.setText(
           config.optBoolean("ready") ? I18n.t("Cloudflare · Đã có cấu hình") : I18n.t("Cloudflare · Chưa có cấu hình"));
-      page.addView(label(I18n.t("Cloudflare chính · NVIDIA dự phòng"), 18, TEXT));
+      page.addView(label(I18n.t("Cloudflare chính · NVIDIA dự phòng"), WebDesign.SECTION, TEXT));
       page.addView(label(I18n.t("Khóa chỉ lưu tại máy chủ Kinnect. Để trống để giữ khóa đã lưu."), 13, MUTED));
       LinearLayout form = card();
       final EditText url = aiField(form, "URL Worker Cloudflare", credentials.optString("workerUrl"), false),
@@ -6108,8 +7277,11 @@ public class MainActivity extends Activity {
       final CheckBox fallback = new CheckBox(this);
       fallback.setText(I18n.t("Tự chuyển NVIDIA khi Cloudflare lỗi"));
       fallback.setTextColor(TEXT);
+      fallback.setMinHeight(UiMetrics.dpRaw(this, 48));
+      fallback.setMinimumHeight(UiMetrics.dpRaw(this, 48));
       fallback.setChecked(credentials.optBoolean("fallbackEnabled"));
       form.addView(fallback);
+      UiMetrics.enforceMinTouchTarget(fallback, 48);
       final EditText password = aiField(form, "Mật khẩu quản trị để lưu", "", true);
       final TextView feedback = label("", 13, MUTED);
       form.addView(feedback);
@@ -6150,13 +7322,19 @@ public class MainActivity extends Activity {
       CheckBox support = new CheckBox(this);
       support.setText(I18n.t("AI tự trả lời từ tài khoản quản trị"));
       support.setTextColor(TEXT);
+      support.setMinHeight(UiMetrics.dpRaw(this, 48));
+      support.setMinimumHeight(UiMetrics.dpRaw(this, 48));
       support.setChecked(config.optInt("support") == 1);
       page.addView(support);
+      UiMetrics.enforceMinTouchTarget(support, 48);
       CheckBox moderation = new CheckBox(this);
       moderation.setText(I18n.t("AI kiểm duyệt và báo quản trị viên"));
       moderation.setTextColor(TEXT);
+      moderation.setMinHeight(UiMetrics.dpRaw(this, 48));
+      moderation.setMinimumHeight(UiMetrics.dpRaw(this, 48));
       moderation.setChecked(config.optInt("moderation") == 1);
       page.addView(moderation);
+      UiMetrics.enforceMinTouchTarget(moderation, 48);
       page.addView(label(
           I18n.t("AI cảnh báo để admin xử lý. Kiểm duyệt video/Live dùng khung hình lấy mẫu, không kiểm tra âm thanh."),
           13, MUTED));
@@ -6183,18 +7361,22 @@ public class MainActivity extends Activity {
   }
 
   private void admin() {
-    shell(I18n.t("Quản trị Kinnect"), true);
+    if (me == null) {
+      auth(false);
+      return;
+    }
+    accountPage(I18n.t("Quản trị Kinnect"), this::openMeMenu, false);
     content.addView(
         primary(I18n.t("Kinh tế & Quà Live"), () -> startActivity(new Intent(this, EconomyAdminActivity.class))));
     content.addView(primary(I18n.t("Trợ lý AI và kiểm duyệt"), () -> adminAI()));
-    content.addView(label(I18n.t("Báo cáo và tài khoản"), 16, TEXT));
+    content.addView(label(I18n.t("Báo cáo và tài khoản"), WebDesign.SECTION, TEXT));
     adminResets();
     adminMusic();
     request("GET", "/api/admin/reports", null, data -> {
       JSONArray reports = data.optJSONArray("reports");
       if (reports == null || reports.length() == 0)
         content.addView(
-            label(I18n.t("Chưa có báo cáo."), 15, MUTED));
+            label(I18n.t("Chưa có báo cáo."), WebDesign.BODY, MUTED));
       for (int i = 0; reports != null && i < reports.length(); i++) {
         JSONObject r = reports.optJSONObject(i),
             subject = r.optJSONObject("subject");
@@ -6202,9 +7384,9 @@ public class MainActivity extends Activity {
         c.addView(
             label(
                 r.optString("target_type") + " · " + r.optString("status"),
-                16,
-                ACCENT));
-        c.addView(label(r.optString("reason"), 16, TEXT));
+                WebDesign.BODY,
+                ACCENT_TEXT));
+        c.addView(label(r.optString("reason"), WebDesign.BODY, TEXT));
         if (subject != null) {
           c.addView(
               label(
@@ -6236,12 +7418,12 @@ public class MainActivity extends Activity {
     });
     request("GET", "/api/admin/users", null, data -> {
       JSONArray users = data.optJSONArray("users");
-      content.addView(label(I18n.t("Thành viên gần đây"), 16, TEXT));
+      content.addView(label(I18n.t("Thành viên gần đây"), WebDesign.SECTION, TEXT));
       for (int i = 0; users != null && i < users.length(); i++) {
         JSONObject u = users.optJSONObject(i);
         LinearLayout c = card();
         c.addView(
-            label(u.optString("username") + " · " + u.optString("role"), 16, TEXT));
+            label(u.optString("username") + " · " + u.optString("role"), WebDesign.BODY, TEXT));
         if (!u.optString("role").equals("admin"))
           c.addView(
               button(u.optInt("suspended") == 1 ? I18n.t("Khôi phục") : I18n.t("Đình chỉ"), () -> moderate(
@@ -6275,11 +7457,11 @@ public class MainActivity extends Activity {
     LinearLayout.LayoutParams lpp = new LinearLayout.LayoutParams(-2, -2);
     lpp.bottomMargin = dp(4);
     titleCol.addView(livePill, lpp);
-    TextView h1 = label(I18n.t("Trực tiếp"), 20, TEXT);
+    TextView h1 = label(I18n.t("Trực tiếp"), WebDesign.TITLE, TEXT);
     h1.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     h1.setSingleLine(true);
     h1.setMaxLines(1);
-    h1.setAutoSizeTextTypeUniformWithConfiguration(14, 20, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+    h1.setAutoSizeTextTypeUniformWithConfiguration(14, WebDesign.TITLE, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
     h1.setEllipsize(android.text.TextUtils.TruncateAt.END);
     h1.setPadding(0, 0, 0, dp(2));
     titleCol.addView(h1, new LinearLayout.LayoutParams(-1, -2));
@@ -6302,12 +7484,13 @@ public class MainActivity extends Activity {
     goLive.addView(icon("video", 16, WHITE), new LinearLayout.LayoutParams(dp(16), dp(16)));
     TextView goLabel = label(I18n.t("Phát live"), 13, WHITE);
     goLabel.setSingleLine(true);
-    goLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+    goLabel.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     goLabel.setPadding(dp(6), 0, 0, 0);
     goLive.addView(goLabel);
     goLive.setContentDescription(I18n.t("Phát trực tiếp"));
     goLive.setOnClickListener(
         v -> startActivity(new Intent(this, StudioActivity.class).putExtra(StudioActivity.EXTRA_MODE, "live")));
+    tactile(goLive);
     LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-2, raw48);
     glp.leftMargin = dp(6);
     top.addView(goLive, glp);
@@ -6319,7 +7502,7 @@ public class MainActivity extends Activity {
     content.addView(body, new LinearLayout.LayoutParams(-1, -2));
     final View loading = loadingState(I18n.t("Đang tải phòng trực tiếp…"));
     body.addView(loading);
-    cachedRequest("/api/live", data -> {
+    cachedRequest("/api/live/rooms", data -> {
       if (ownerScreen != screen || isDestroyed() || !body.isAttachedToWindow())
         return;
       body.removeAllViews();
@@ -6335,7 +7518,7 @@ public class MainActivity extends Activity {
             new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER));
         empty.addView(bubble, new LinearLayout.LayoutParams(dp(64), dp(64)));
         TextView t = label(I18n.t("Chưa có buổi live"), 17, TEXT);
-        t.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        t.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
         t.setGravity(Gravity.CENTER);
         t.setPadding(0, dp(14), 0, dp(4));
         empty.addView(t);
@@ -6348,12 +7531,13 @@ public class MainActivity extends Activity {
         startLive.setBackground(pressable(WebDesign.LIVE_RED, 14));
         startLive.addView(icon("video", 16, WHITE), new LinearLayout.LayoutParams(dp(16), dp(16)));
         TextView st = label(I18n.t("Phát live"), 14, WHITE);
-        st.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        st.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
         st.setPadding(dp(8), 0, 0, 0);
         startLive.addView(st);
         startLive.setContentDescription(I18n.t("Phát trực tiếp"));
         startLive.setOnClickListener(
             v -> startActivity(new Intent(this, StudioActivity.class).putExtra(StudioActivity.EXTRA_MODE, "live")));
+        tactile(startLive);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, raw48);
         slp.topMargin = dp(18);
         empty.addView(startLive, slp);
@@ -6395,6 +7579,11 @@ public class MainActivity extends Activity {
     new Sheet(this).setTitle(I18n.t("Ngôn ngữ ứng dụng")).setItemIcons(new String[] { "globe", "globe", "settings" })
         .setItems(new String[] { "Tiếng Việt", "English", I18n.t("Theo hệ thống") }, (dialog, index) -> {
           I18n.select(this, new String[] { "vi", "en", "system" }[index]);
+          if (me != null) {
+            getSharedPreferences("kinnect_settings", 0).edit()
+                .putString("reopen_screen", "settings")
+                .commit();
+          }
           recreate();
         }).setNegativeButton(I18n.t("Đóng"), null).show();
   }
@@ -6443,7 +7632,7 @@ public class MainActivity extends Activity {
     }
     groupTitle("lock_keyhole", I18n.t("Quyền truy cập"));
     LinearLayout access = settingsGroup();
-    groupRow(access, "image_lock", I18n.t("Ảnh riêng tư"), false, () -> privateAlbum(me));
+    groupRow(access, "image_lock", I18n.t("Ảnh riêng tư"), false, () -> privateAlbum(me, this::settings));
     groupRow(access, "user_block", I18n.t("Tài khoản đã chặn"), false, () -> blocks());
     groupRow(access, "shield_check", I18n.t("Chính sách quyền riêng tư"), false,
         () -> nativeDocument("privacy", () -> settings()));
@@ -6459,13 +7648,33 @@ public class MainActivity extends Activity {
     groupTitle("user_round", I18n.t("Quản lý tài khoản"));
     LinearLayout account = settingsGroup();
     groupRow(account, "trash", I18n.t("Xóa tài khoản và dữ liệu"), false, () -> deleteAccountScreen());
-    content.setPadding(content.getPaddingLeft(), content.getPaddingTop(), content.getPaddingRight(), dp(32));
+    final LinearLayout settingsContent = content;
+    final int baseBottomPad = UiMetrics.dpRaw(this, 24) + dp(24);
+    settingsContent.setPadding(settingsContent.getPaddingLeft(), settingsContent.getPaddingTop(),
+        settingsContent.getPaddingRight(), baseBottomPad);
+    if (settingsContent.getParent() instanceof ScrollView) {
+      final ScrollView sv = (ScrollView) settingsContent.getParent();
+      sv.setClipToPadding(false);
+      sv.setOnApplyWindowInsetsListener((v, insets) -> {
+        int navBottom = Build.VERSION.SDK_INT >= 30
+            ? insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+            : insets.getSystemWindowInsetBottom();
+        settingsContent.setPadding(settingsContent.getPaddingLeft(), settingsContent.getPaddingTop(),
+            settingsContent.getPaddingRight(), baseBottomPad + Math.max(0, navBottom));
+        return insets;
+      });
+      sv.requestApplyInsets();
+    }
   }
 
   private void deleteAccountScreen() {
+    if (me == null) {
+      auth(false);
+      return;
+    }
     accountPage(I18n.t("Xóa tài khoản"), () -> settings(), false);
     final LinearLayout panel = card();
-    panel.addView(label(I18n.t("Xóa vĩnh viễn"), 20, TEXT));
+    panel.addView(label(I18n.t("Xóa vĩnh viễn"), WebDesign.SECTION, TEXT));
     panel.addView(label(I18n.t(
         "Hồ sơ, ảnh, bài viết, video, tin nhắn và dữ liệu gắn với tài khoản sẽ bị xóa khỏi hệ thống đang hoạt động. Tất cả phiên đăng nhập bị thu hồi. Nội dung của bạn trong nhóm cũng bị xóa; nhóm có thành viên khác được chuyển chủ sở hữu. Không thể khôi phục sau khi hoàn tất."),
         14, MUTED));
@@ -6475,7 +7684,7 @@ public class MainActivity extends Activity {
     username.setHintTextColor(MUTED);
     username.setTextColor(TEXT);
     username.setSingleLine(true);
-    username.setTextSize(16);
+    username.setTextSize(WebDesign.BODY);
     username.setBackground(outlined(CARD, 12));
     username.setPadding(dp(12), dp(8), dp(12), dp(8));
     panel.addView(username, new LinearLayout.LayoutParams(-1, Math.max(dp(52), UiMetrics.dpRaw(this, 48))));
@@ -6490,7 +7699,7 @@ public class MainActivity extends Activity {
     password.setSingleLine(true);
     password.setTextColor(TEXT);
     password.setHintTextColor(MUTED);
-    password.setTextSize(16);
+    password.setTextSize(WebDesign.BODY);
     password.setBackground(null);
     password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
     pwBox.addView(password, new LinearLayout.LayoutParams(0, -1, 1));
@@ -6542,13 +7751,24 @@ public class MainActivity extends Activity {
         }));
       }
     });
+    final boolean[] deleting = { false };
+    final Button[] removeRef = { null };
     Button remove = primary(I18n.t("Xóa vĩnh viễn tài khoản và dữ liệu"), () -> {
+      if (deleting[0])
+        return;
       final String entered = username.getText().toString().trim().replaceFirst("^@", "");
       if (!entered.equals(me.optString("username"))) {
         say(I18n.t("Nhập đúng tên đăng nhập để xác nhận."));
         return;
       }
       confirm(I18n.t("Bạn chắc chắn xóa vĩnh viễn? Không thể khôi phục dữ liệu."), () -> {
+        if (deleting[0])
+          return;
+        deleting[0] = true;
+        if (removeRef[0] != null) {
+          removeRef[0].setEnabled(false);
+          removeRef[0].setAlpha(0.5f);
+        }
         JSONObject payload = json("confirmUsername", entered, "confirmDelete", true);
         String pwVal = password.getText().toString();
         if (!pwVal.isEmpty()) {
@@ -6567,19 +7787,27 @@ public class MainActivity extends Activity {
           me = null;
           auth(false);
           say(I18n.t("Đã xóa tài khoản và dữ liệu."));
+        }, () -> {
+          deleting[0] = false;
+          if (removeRef[0] != null) {
+            removeRef[0].setEnabled(true);
+            removeRef[0].setAlpha(1f);
+          }
         });
       });
     });
+    removeRef[0] = remove;
     panel.addView(remove);
-    panel.addView(label(I18n.t("Hỗ trợ riêng tư: anhvn53@wru.vn · Không gửi mật khẩu hoặc OTP."), 12, MUTED));
+    panel.addView(
+        label(I18n.t("Hỗ trợ riêng tư qua Trung tâm hỗ trợ trong ứng dụng · Không gửi mật khẩu hoặc OTP."), 12, MUTED));
   }
 
   private void groupTitle(String iconName, String title) {
     LinearLayout r = row();
     r.setPadding(dp(4), dp(10), 0, dp(8));
     r.addView(icon(iconName, 17, ACCENT_TEXT), new LinearLayout.LayoutParams(dp(17), dp(17)));
-    TextView t = label(title, 15, TEXT);
-    t.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+    TextView t = label(title, WebDesign.SECTION, TEXT);
+    t.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     t.setPadding(dp(8), 0, 0, 0);
     r.addView(t);
     content.addView(r);
@@ -6590,22 +7818,23 @@ public class MainActivity extends Activity {
       View line = new View(this);
       line.setBackgroundColor(LINE);
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 1);
-      lp.setMargins(dp(60), 0, dp(12), 0);
+      lp.setMargins(dp(60), 0, dp(16), 0);
       parent.addView(line, lp);
     }
     LinearLayout row = row();
-    row.setPadding(dp(10), dp(10), dp(8), dp(10));
-    row.setMinimumHeight(Math.max(dp(76), UiMetrics.dpRaw(this, 48)));
+    row.setPadding(dp(14), dp(10), dp(14), dp(10));
+    row.setMinimumHeight(Math.max(dp(68), UiMetrics.dpRaw(this, 48)));
+    row.setBackground(pressable(CARD, 24));
     String glyph = key.equals("discoverable") ? "user_search"
         : key.equals("showDistance") ? "distance_pins"
             : key.equals("backgroundSync") ? "bell" : "activity_status";
-    row.addView(settingsIcon(glyph, ACCENT_TEXT), new LinearLayout.LayoutParams(dp(38), dp(38)));
+    row.addView(settingsIcon(glyph, ACCENT_TEXT), new LinearLayout.LayoutParams(dp(36), dp(36)));
     LinearLayout text = column();
-    text.setPadding(dp(12), 0, dp(8), 0);
-    TextView t = label(title, 15, TEXT);
-    t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    text.setPadding(dp(14), 0, dp(8), 0);
+    TextView t = label(title, WebDesign.BODY, TEXT);
+    t.setTypeface(ApprovedTypography.medium(this));
     text.addView(t);
-    text.addView(label(subtitle, 12, MUTED));
+    text.addView(label(subtitle, WebDesign.META, MUTED));
     row.addView(text, new LinearLayout.LayoutParams(0, -2, 1));
     final Switch check = new Switch(this);
     android.content.res.ColorStateList thumb = new android.content.res.ColorStateList(
@@ -6644,15 +7873,22 @@ public class MainActivity extends Activity {
       if (check.isEnabled())
         check.toggle();
     });
+    tactile(row);
     parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
     UiMetrics.enforceMinTouchTarget(row, 48);
   }
 
   private void friendsScreen(final String selectedRaw) {
-    final String selected = (selectedRaw == null || selectedRaw.isEmpty()) ? "friends" : selectedRaw;
-    remember("friends", () -> friendsScreen(selected));
     headerActive = "friends";
+    currentKey = "tab:friends";
     shell(I18n.t("Bạn bè"), true);
+    onTabRoot = true;
+    friendsContent(selectedRaw);
+  }
+
+  private void friendsContent(final String selectedRaw) {
+    final String selected = (selectedRaw == null || selectedRaw.isEmpty()) ? "friends" : selectedRaw;
+    currentPage = () -> friendsScreen(selected);
     final int generation = screen;
     final String[] keys = { "friends", "incoming", "outgoing" };
     final String[] names = { "Bạn bè", "Lời mời", "Đã gửi" };
@@ -6662,24 +7898,21 @@ public class MainActivity extends Activity {
     content.addView(tabs, new LinearLayout.LayoutParams(-1, -2));
     LinearLayout gap = new LinearLayout(this);
     content.addView(gap, new LinearLayout.LayoutParams(-1, dp(10)));
-    final EditText search = searchField(content, I18n.t("Tên hoặc @username"));
+    final EditText search = searchField(content, I18n.t("Tìm trong bạn bè…"));
     final LinearLayout list = column();
     content.addView(list, new LinearLayout.LayoutParams(-1, -2));
-    final JSONArray[] loaded = { null }, suggested = { null }, discoverResults = { null };
-    final Handler searchHandler = new Handler(Looper.getMainLooper());
+    final JSONArray[] loaded = { null }, suggested = { null };
     final Runnable render = () -> {
       list.removeAllViews();
       String rawQ = search.getText().toString().trim();
       String q = rawQ.toLowerCase(Locale.ROOT).replaceFirst("^@", "");
       String normQ = LiveGamePicker.normalized(q);
       List<JSONObject> myFriends = new ArrayList<>();
-      Set<String> friendIds = new HashSet<>();
       JSONArray users = loaded[0];
       for (int i = 0; users != null && i < users.length(); i++) {
         JSONObject u = users.optJSONObject(i);
         if (u == null)
           continue;
-        friendIds.add(u.optString("id"));
         if (normQ.isEmpty()) {
           myFriends.add(u);
         } else {
@@ -6720,54 +7953,13 @@ public class MainActivity extends Activity {
             friendSection(list, I18n.t("Bạn bè của bạn"), myFriends, selected, selected);
           else
             friendSection(list, names[Arrays.asList(keys).indexOf(selected)], myFriends, selected, selected);
+        } else {
+          list.addView(emptyBlock("users_round",
+              selected.equals("friends") ? I18n.t("Không tìm thấy bạn bè") : I18n.t("Không tìm thấy"),
+              selected.equals("friends")
+                  ? I18n.t("Không có bạn bè nào khớp với \"") + rawQ + "\"."
+                  : I18n.t("Thử tìm kiếm với từ khóa khác.")));
         }
-        if (selected.equals("friends")) {
-          List<JSONObject> otherPeople = new ArrayList<>();
-          String myId = me != null ? me.optString("id") : "";
-          for (int i = 0; discoverResults[0] != null && i < discoverResults[0].length(); i++) {
-            JSONObject u = discoverResults[0].optJSONObject(i);
-            if (u == null)
-              continue;
-            String uid = u.optString("id");
-            if (uid.equals(myId) || friendIds.contains(uid))
-              continue;
-            otherPeople.add(u);
-          }
-          if (!otherPeople.isEmpty()) {
-            friendSection(list, I18n.t("Mọi người trên Kinnect"), otherPeople, "discover", selected);
-          }
-          if (myFriends.isEmpty() && otherPeople.isEmpty()) {
-            if (discoverResults[0] != null) {
-              list.addView(emptyBlock("users_round", I18n.t("Không tìm thấy kết quả"),
-                  I18n.t("Không có thành viên nào khớp với \"") + rawQ + "\"."));
-            } else {
-              LinearLayout loading = row();
-              loading.setGravity(Gravity.CENTER);
-              loading.setPadding(0, dp(24), 0, dp(16));
-              loading.addView(label(I18n.t("Đang tìm kiếm trên Kinnect…"), 14, MUTED));
-              list.addView(loading);
-            }
-          }
-        } else if (myFriends.isEmpty()) {
-          list.addView(emptyBlock("users_round", I18n.t("Không tìm thấy"), I18n.t("Thử tìm kiếm với từ khóa khác.")));
-        }
-      }
-    };
-    final Runnable doSearch = () -> {
-      final String rawQ = search.getText().toString().trim();
-      final String q = rawQ.toLowerCase(Locale.ROOT).replaceFirst("^@", "");
-      if (q.length() >= 1 && selected.equals("friends")) {
-        request("GET", "/api/discover?q=" + encode(q), null, data -> {
-          if (generation != screen || isDestroyed())
-            return;
-          String activeQ = search.getText().toString().trim().toLowerCase(Locale.ROOT).replaceFirst("^@", "");
-          if (!activeQ.equals(q))
-            return;
-          discoverResults[0] = data == null ? null : data.optJSONArray("users");
-          render.run();
-        });
-      } else {
-        discoverResults[0] = null;
       }
     };
     search.addTextChangedListener(new android.text.TextWatcher() {
@@ -6778,18 +7970,13 @@ public class MainActivity extends Activity {
       }
 
       public void afterTextChanged(android.text.Editable s) {
+        if (generation != screen || isDestroyed())
+          return;
         render.run();
-        searchHandler.removeCallbacksAndMessages(null);
-        searchHandler.postDelayed(() -> {
-          if (generation != screen || isDestroyed())
-            return;
-          doSearch.run();
-        }, 250);
       }
     });
     search.setOnEditorActionListener((v, actionId, event) -> {
-      searchHandler.removeCallbacksAndMessages(null);
-      doSearch.run();
+      render.run();
       return false;
     });
     cachedRequest(selected.equals("friends") ? "/api/friends" : "/api/friend-requests", data -> {
@@ -6835,15 +8022,15 @@ public class MainActivity extends Activity {
       return;
     LinearLayout head = row();
     head.setPadding(dp(4), dp(18), 0, dp(8));
-    TextView h = label(title, 16, TEXT);
-    h.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+    TextView h = label(title, WebDesign.SECTION, TEXT);
+    h.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     head.addView(h);
-    TextView n = label(" " + users.size(), 13, MUTED);
+    TextView n = KinnectText.tabular(label(" " + users.size(), 13, MUTED));
     head.addView(n);
     list.addView(head);
     LinearLayout group = column();
     group.setPadding(dp(4), dp(4), dp(4), dp(4));
-    group.setBackground(outlined(CARD, 16));
+    group.setBackground(outlined(CARD, WebDesign.CARD_RADIUS));
     for (final JSONObject u : users) {
       if (group.getChildCount() > 0) {
         View line = new View(this);
@@ -6854,18 +8041,18 @@ public class MainActivity extends Activity {
       }
       LinearLayout r = row();
       r.setPadding(dp(10), dp(10), dp(8), dp(10));
-      r.setBackground(pressable(CARD, 12));
+      r.setBackground(pressable(CARD, 18));
       avatar(u, r, 44);
       LinearLayout who = column();
       who.setPadding(dp(12), 0, dp(8), 0);
-      TextView name = label(u.optString("name"), 15, TEXT);
-      name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+      TextView name = label(u.optString("name"), 14, TEXT);
+      name.setTypeface(ApprovedTypography.medium(this));
       name.setSingleLine(true);
       name.setEllipsize(android.text.TextUtils.TruncateAt.END);
       who.addView(name);
       boolean active = u.optBoolean("isActive") && u.optBoolean("activityShared", true);
       TextView sub = label(
-          "@" + u.optString("username") + " · " + (active ? I18n.t("Đang hoạt động") : I18n.t("Ngoại tuyến")), 12,
+          "@" + u.optString("username") + " · " + (active ? I18n.t("Đang hoạt động") : I18n.t("Ngoại tuyến")), 11,
           active ? WebDesign.ONLINE_STRICT[WebTheme.isDark(this) ? 1 : 0] : MUTED);
       sub.setSingleLine(false);
       sub.setMaxLines(2);
@@ -6914,13 +8101,13 @@ public class MainActivity extends Activity {
     LinearLayout empty = column();
     empty.setGravity(Gravity.CENTER_HORIZONTAL);
     empty.setPadding(dp(20), dp(32), dp(20), dp(28));
-    empty.setBackground(outlined(CARD, 16));
+    empty.setBackground(outlined(CARD, WebDesign.CARD_RADIUS));
     FrameLayout bubble = new FrameLayout(this);
     bubble.setBackground(background(PRIMARY_SOFT, 99));
     bubble.addView(icon(iconName, 24, ACCENT_TEXT), new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
     empty.addView(bubble, new LinearLayout.LayoutParams(dp(56), dp(56)));
     TextView t = label(title, 15, TEXT);
-    t.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+    t.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     t.setGravity(Gravity.CENTER);
     t.setPadding(0, dp(14), 0, dp(2));
     empty.addView(t);
@@ -7055,8 +8242,8 @@ public class MainActivity extends Activity {
     shortsFollowing = shortsTab.equals("following");
     final FrameLayout stage = reelStage();
 
-    final TextView loading = label(I18n.t("Đang tải video…"), 14, 0x99ffffff);
-    stage.addView(loading, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+    final View loading = UiMotion.shortsSkeleton(this);
+    stage.addView(loading, new FrameLayout.LayoutParams(-1, -1));
     stage.addView(reelTabs(), new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
     cachedRequest(shortsFollowing ? "/api/shorts?feed=following" : "/api/shorts", data -> {
       shortRows = orderedShorts(data.optJSONArray("shorts"));
@@ -7070,11 +8257,11 @@ public class MainActivity extends Activity {
         empty.addView(bubble, new LinearLayout.LayoutParams(dp(72), dp(72)));
         TextView t = label(shortsFollowing ? I18n.t("Chưa có video từ người bạn theo dõi") : I18n.t("Chưa có video"),
             16, WHITE);
-        t.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+        t.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
         t.setGravity(Gravity.CENTER);
         t.setPadding(0, dp(16), 0, dp(16));
         empty.addView(t);
-        LinearLayout b = authButton("video", "Quay video", true);
+        LinearLayout b = authButton("video", "Quay video", true, false, 1);
         b.setPadding(dp(20), 0, dp(20), 0);
         b.setOnClickListener(v -> chooseVideo());
         empty.addView(b, new LinearLayout.LayoutParams(-2, Math.max(dp(46), UiMetrics.dpRaw(this, 48))));
@@ -7092,7 +8279,7 @@ public class MainActivity extends Activity {
     FrameLayout c = new FrameLayout(this);
     GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
         new int[] { 0xff2b1848, 0xff161028 });
-    g.setCornerRadius(dp(20));
+    g.setCornerRadius(dp(WebDesign.CARD_RADIUS));
     g.setStroke(Math.max(1, dp(1)), 0x22ffffff);
     c.setBackground(g);
     c.setClipToOutline(true);
@@ -7112,7 +8299,7 @@ public class MainActivity extends Activity {
     viewers.setPadding(dp(8), dp(3), dp(8), dp(3));
     viewers.setBackground(background(0x88141418, 99));
     viewers.addView(icon("eye", 12, WHITE), new LinearLayout.LayoutParams(dp(12), dp(12)));
-    TextView viewerCount = label(" " + room.optInt("viewers"), 10, WHITE);
+    TextView viewerCount = KinnectText.tabular(label(" " + room.optInt("viewers"), 10, WHITE));
     viewerCount.setTypeface(null, Typeface.BOLD);
     viewerCount.setPadding(0, 0, 0, 0);
     viewers.addView(viewerCount);
@@ -7163,6 +8350,7 @@ public class MainActivity extends Activity {
       i.putExtra(LiveActivity.EXTRA_ROOM, room.optString("id"));
       startActivity(i);
     });
+    tactile(c);
     return c;
   }
 
@@ -7251,17 +8439,27 @@ public class MainActivity extends Activity {
           shortVideo.pause();
           android.util.Log.i("KinnectQA",
               "SHORTS_EVENT: action=pause pos=" + shortVideo.getCurrentPosition() + " isPlaying=false");
-          pauseBadge.setAlpha(0f);
-          pauseBadge.setScaleX(0.85f);
-          pauseBadge.setScaleY(0.85f);
           pauseBadge.setVisibility(View.VISIBLE);
-          pauseBadge.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150).start();
+          if (UiMotion.enabled(this)) {
+            pauseBadge.setAlpha(0f);
+            pauseBadge.setScaleX(0.85f);
+            pauseBadge.setScaleY(0.85f);
+            pauseBadge.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150).start();
+          } else {
+            pauseBadge.setAlpha(1f);
+            pauseBadge.setScaleX(1f);
+            pauseBadge.setScaleY(1f);
+          }
         } else if (!mediaCallBlocked) {
           shortVideo.start();
           android.util.Log.i("KinnectQA",
               "SHORTS_EVENT: action=start pos=" + shortVideo.getCurrentPosition() + " isPlaying=true");
-          pauseBadge.animate().alpha(0f).setDuration(120).withEndAction(() -> pauseBadge.setVisibility(View.GONE))
-              .start();
+          if (UiMotion.enabled(this)) {
+            pauseBadge.animate().alpha(0f).setDuration(120).withEndAction(() -> pauseBadge.setVisibility(View.GONE))
+                .start();
+          } else {
+            pauseBadge.setVisibility(View.GONE);
+          }
         }
       }
     });
@@ -7371,7 +8569,7 @@ public class MainActivity extends Activity {
     stage.addView(bottomScrim, new FrameLayout.LayoutParams(-1, dp(190), Gravity.BOTTOM));
     LinearLayout meta = column();
     TextView name = label("@" + author.optString("username"), 14, WHITE);
-    name.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+    name.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     name.setShadowLayer(4, 0, 1, 0xaa000000);
     meta.addView(name);
     if (!item.optString("caption").isEmpty()) {
@@ -7386,64 +8584,74 @@ public class MainActivity extends Activity {
     mp.setMargins(dp(14), 0, dp(76), dp(26));
     stage.addView(meta, mp);
     actionRail.bringToFront();
+    final int[] lastStageSize = { -1, -1 };
     stage.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-      int width = r - l, height = b - t;
-      boolean compact = width > height;
-      // A short viewport cannot hold the portrait rail. All actions stay visible
-      // in one bottom row; never rebuild the VideoView during a resize.
-      side.setOrientation(compact ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-      side.setGravity(compact ? Gravity.CENTER_VERTICAL : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-      authorTile.setOrientation(compact ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
-      authorTile.setGravity(compact ? Gravity.CENTER_VERTICAL : Gravity.CENTER_HORIZONTAL);
-      if (mark != null && mark.getLayoutParams() instanceof FrameLayout.LayoutParams) {
-        FrameLayout.LayoutParams ml = (FrameLayout.LayoutParams) mark.getLayoutParams();
-        int targetG = compact ? Gravity.CENTER : (Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        int targetTop = compact ? 0 : dp(2);
-        if (ml.gravity != targetG || ml.topMargin != targetTop) {
-          ml.gravity = targetG;
-          ml.topMargin = targetTop;
-          mark.setLayoutParams(ml);
-        }
-      }
-      FrameLayout.LayoutParams rail = (FrameLayout.LayoutParams) actionRail.getLayoutParams();
-      int railWidth = compact ? Math.min(width - dp(16), (own ? raw48 : raw48 * 2) + dp(264)) : dp(64);
-      int railHeight = compact ? dp(76) : -1;
-      int top = compact ? 0 : dp(56), bottomMargin = compact ? dp(6) : dp(16);
-      if (rail.width != railWidth || rail.height != railHeight || rail.topMargin != top
-          || rail.bottomMargin != bottomMargin) {
-        rail.width = railWidth;
-        rail.height = railHeight;
-        rail.gravity = Gravity.END | Gravity.BOTTOM;
-        rail.topMargin = top;
-        rail.bottomMargin = bottomMargin;
-        rail.rightMargin = compact ? dp(8) : 0;
-        actionRail.setLayoutParams(rail);
-      }
-      for (int n = 0; n < side.getChildCount(); n++) {
-        View action = side.getChildAt(n);
-        LinearLayout.LayoutParams cell = (LinearLayout.LayoutParams) action.getLayoutParams();
-        int cw = compact ? (n == 0 ? (own ? raw48 : raw48 * 2) : dp(64)) : dp(64);
-        if (cell.width != cw) {
-          cell.width = cw;
-          action.setLayoutParams(cell);
-        }
-        if (n > 0 && action instanceof LinearLayout) {
-          LinearLayout box = (LinearLayout) action;
-          // Nút icon-only (chia sẻ / tùy chọn) không có TextView số bên dưới.
-          if (box.getChildCount() > 1 && box.getChildAt(1) instanceof TextView) {
-            TextView caption = (TextView) box.getChildAt(1);
-            caption.setSingleLine(compact);
-            caption.setEllipsize(android.text.TextUtils.TruncateAt.END);
+      final int width = r - l, height = b - t;
+      if (width <= 0 || height <= 0 || (width == lastStageSize[0] && height == lastStageSize[1]))
+        return;
+      lastStageSize[0] = width;
+      lastStageSize[1] = height;
+      stage.post(() -> {
+        boolean compact = width > height;
+        // A short viewport cannot hold the portrait rail. All actions stay visible
+        // in one bottom row; never rebuild the VideoView during a resize.
+        int targetOrient = compact ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL;
+        if (side.getOrientation() != targetOrient)
+          side.setOrientation(targetOrient);
+        side.setGravity(compact ? Gravity.CENTER_VERTICAL : Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+        if (authorTile.getOrientation() != targetOrient)
+          authorTile.setOrientation(targetOrient);
+        authorTile.setGravity(compact ? Gravity.CENTER_VERTICAL : Gravity.CENTER_HORIZONTAL);
+        if (mark != null && mark.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+          FrameLayout.LayoutParams ml = (FrameLayout.LayoutParams) mark.getLayoutParams();
+          int targetG = compact ? Gravity.CENTER : (Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+          int targetTop = compact ? 0 : dp(2);
+          if (ml.gravity != targetG || ml.topMargin != targetTop) {
+            ml.gravity = targetG;
+            ml.topMargin = targetTop;
+            mark.setLayoutParams(ml);
           }
         }
-      }
-      FrameLayout.LayoutParams details = (FrameLayout.LayoutParams) meta.getLayoutParams();
-      int right = compact ? dp(326) : dp(84);
-      if (details.rightMargin != right) {
-        details.rightMargin = right;
-        details.bottomMargin = dp(12);
-        meta.setLayoutParams(details);
-      }
+        FrameLayout.LayoutParams rail = (FrameLayout.LayoutParams) actionRail.getLayoutParams();
+        int railWidth = compact ? Math.min(width - dp(16), (own ? raw48 : raw48 * 2) + dp(264)) : dp(64);
+        int railHeight = compact ? dp(76) : -1;
+        int top = compact ? 0 : dp(56), bottomMargin = compact ? dp(6) : dp(16);
+        if (rail.width != railWidth || rail.height != railHeight || rail.topMargin != top
+            || rail.bottomMargin != bottomMargin) {
+          rail.width = railWidth;
+          rail.height = railHeight;
+          rail.gravity = Gravity.END | Gravity.BOTTOM;
+          rail.topMargin = top;
+          rail.bottomMargin = bottomMargin;
+          rail.rightMargin = compact ? dp(8) : 0;
+          actionRail.setLayoutParams(rail);
+        }
+        for (int n = 0; n < side.getChildCount(); n++) {
+          View action = side.getChildAt(n);
+          LinearLayout.LayoutParams cell = (LinearLayout.LayoutParams) action.getLayoutParams();
+          int cw = compact ? (n == 0 ? (own ? raw48 : raw48 * 2) : dp(64)) : dp(64);
+          if (cell.width != cw) {
+            cell.width = cw;
+            action.setLayoutParams(cell);
+          }
+          if (n > 0 && action instanceof LinearLayout) {
+            LinearLayout box = (LinearLayout) action;
+            // Nút icon-only (chia sẻ / tùy chọn) không có TextView số bên dưới.
+            if (box.getChildCount() > 1 && box.getChildAt(1) instanceof TextView) {
+              TextView caption = (TextView) box.getChildAt(1);
+              caption.setSingleLine(compact);
+              caption.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            }
+          }
+        }
+        FrameLayout.LayoutParams details = (FrameLayout.LayoutParams) meta.getLayoutParams();
+        int right = compact ? dp(326) : dp(84);
+        if (details.rightMargin != right) {
+          details.rightMargin = right;
+          details.bottomMargin = dp(12);
+          meta.setLayoutParams(details);
+        }
+      });
     });
   }
 
@@ -7477,8 +8685,8 @@ public class MainActivity extends Activity {
     // "Tùy chọn video" được bỏ để đồng bộ với iOS; vẫn để contentDescription cho
     // TalkBack.
     if (caption != null && caption.matches("\\d+")) {
-      TextView text = label(caption, 12, WHITE);
-      text.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+      TextView text = KinnectText.tabular(label(caption, 12, WHITE));
+      text.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
       text.setShadowLayer(4, 0, 1, 0xaa000000);
       text.setGravity(Gravity.CENTER);
       text.setPadding(dp(3), dp(2), dp(3), dp(2));
@@ -7636,23 +8844,23 @@ public class MainActivity extends Activity {
     HorizontalScrollView emojiScroll = new HorizontalScrollView(this);
     emojiScroll.setHorizontalScrollBarEnabled(false);
     LinearLayout emojis = row();
-    emojis.setPadding(dp(6), dp(6), dp(6), dp(2));
-    int emojiWash = 0xff1c1726;
+    emojis.setPadding(dp(8), dp(2), dp(8), dp(2));
+    int emojiWash = WebTheme.isDark(this) ? 0xff261f45 : SOFT;
     final String[] shortEmojis = new String[] { "😍", "😂", "🔥", "👏", "🥰", "😮", "😢", "💜" };
     for (int idx = 0; idx < shortEmojis.length; idx++) {
       final String e = shortEmojis[idx];
-      TextView t = label(e, 20, WHITE);
+      TextView t = label(e, 18, TEXT);
       t.setGravity(Gravity.CENTER);
       t.setBackground(pressable(emojiWash, 99));
       t.setPadding(0, 0, 0, 0);
-      t.setOnClickListener(v -> {
+      t.setLayoutParams(new FrameLayout.LayoutParams(dp(34), dp(34)));
+      FrameLayout tWrap = UiMetrics.wrapMinTouchTarget(this, t, 48);
+      tWrap.setOnClickListener(v -> {
         input.append(e);
         input.requestFocus();
       });
-      LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(raw48, raw48);
-      ep.rightMargin = (idx < shortEmojis.length - 1) ? dp(2) : 0;
-      emojis.addView(t, ep);
-      UiMetrics.enforceMinTouchTarget(t, 48);
+      tactile(tWrap);
+      emojis.addView(tWrap);
     }
     emojiScroll.addView(emojis);
     sheet.addView(emojiScroll);
@@ -7662,32 +8870,40 @@ public class MainActivity extends Activity {
     sheet.addView(replying);
     LinearLayout bar = row();
     bar.setGravity(Gravity.CENTER_VERTICAL);
-    bar.setPadding(dp(12), dp(6), dp(12), dp(12));
-    avatar(me, bar, 34);
+    bar.setPadding(dp(12), dp(2), dp(8), dp(8));
+    avatar(me, bar, 32);
+    int pillH = UiMetrics.dpRaw(this, 32);
+    int vInset = Math.max(0, (raw48 - pillH) / 2);
     input.setHint(I18n.t("Thêm bình luận..."));
     input.setContentDescription(I18n.t("Viết bình luận video"));
     input.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(500) });
     input.setTextColor(TEXT);
     input.setHintTextColor(MUTED);
-    input.setTextSize(15);
+    input.setTextSize(WebDesign.META);
+    input.setIncludeFontPadding(false);
+    input.setGravity(Gravity.CENTER_VERTICAL);
     input.setSingleLine(true);
-    input.setPadding(dp(16), 0, dp(16), 0);
-    input.setBackground(background(SOFT, 999));
-    LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, Math.max(dp(42), raw48), 1);
-    ip.setMargins(dp(10), 0, dp(8), 0);
+    input.setBackground(new android.graphics.drawable.InsetDrawable(background(SOFT, 999), 0, vInset, 0, vInset));
+    input.setPadding(dp(12), vInset, dp(12), vInset);
+    LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, Math.max(pillH, raw48), 1);
+    ip.setMargins(dp(8), 0, dp(4), 0);
     bar.addView(input, ip);
     UiMetrics.enforceMinTouchTarget(input, 48);
     FrameLayout send = new FrameLayout(this);
     send.setBackground(background(ACCENT, 999));
-    send.addView(icon("send", 18, WHITE), new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
-    send.setContentDescription(I18n.t("Gửi bình luận"));
-    bar.addView(send, new LinearLayout.LayoutParams(Math.max(dp(42), raw48), Math.max(dp(42), raw48)));
+    send.addView(icon("send", 16, WHITE), new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+    send.setLayoutParams(new FrameLayout.LayoutParams(pillH, pillH));
+    final FrameLayout sendWrap = UiMetrics.wrapMinTouchTarget(this, send, 48);
+    sendWrap.setContentDescription(I18n.t("Gửi bình luận"));
+    tactile(sendWrap);
+    bar.addView(sendWrap);
     sheet.addView(bar);
     final String[] parent = { null };
     final Runnable[] load = new Runnable[1];
     load[0] = () -> cachedRequest(base, d -> {
       JSONArray all = d.optJSONArray("comments");
       int n = all == null ? 0 : all.length();
+      KinnectText.tabular(title);
       title.setText(n + I18n.t(" bình luận"));
       list.removeAllViews();
       if (n == 0) {
@@ -7729,9 +8945,10 @@ public class MainActivity extends Activity {
             replying.setVisibility(View.VISIBLE);
             input.requestFocus();
           }));
-        final TextView more = label("——  Xem " + kids.size() + I18n.t(" câu trả lời"), 12, MUTED);
+        final TextView more = KinnectText.tabular(label("——  Xem " + kids.size() + I18n.t(" câu trả lời"), 12, MUTED));
         more.setTypeface(null, Typeface.BOLD);
-        more.setPadding(dp(44), dp(2), 0, dp(8));
+        more.setGravity(Gravity.CENTER_VERTICAL);
+        more.setPadding(dp(44), dp(4), dp(12), dp(8));
         more.setOnClickListener(v -> {
           boolean open = box.getVisibility() == View.VISIBLE;
           box.setVisibility(open ? View.GONE : View.VISIBLE);
@@ -7747,7 +8964,7 @@ public class MainActivity extends Activity {
       parent[0] = null;
       replying.setVisibility(View.GONE);
     });
-    send.setOnClickListener(v -> {
+    sendWrap.setOnClickListener(v -> {
       String text = input.getText().toString().trim();
       if (text.isEmpty())
         return;
@@ -7757,7 +8974,7 @@ public class MainActivity extends Activity {
           payload.put("parentId", parent[0]);
         } catch (JSONException ignored) {
         }
-      submitText(input, send, base, payload, x -> {
+      submitText(input, sendWrap, base, payload, x -> {
         if (input.length() == 0) {
           parent[0] = null;
           replying.setVisibility(View.GONE);
@@ -7775,6 +8992,11 @@ public class MainActivity extends Activity {
       w.setGravity(Gravity.BOTTOM);
       w.setDimAmount(0.25f);
       w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+      if (UiMotion.enabled(this)) {
+        int animStyle = getResources().getIdentifier("Kinnect.SheetAnimation", "style", getPackageName());
+        if (animStyle != 0)
+          w.setWindowAnimations(animStyle);
+      }
     }
     dialog.setOnDismissListener(
         x -> request("GET", shortsFollowing ? "/api/shorts?feed=following" : "/api/shorts", null, res -> {
@@ -7807,7 +9029,7 @@ public class MainActivity extends Activity {
     TextView rep = label(I18n.t("Trả lời"), 12, MUTED);
     rep.setTypeface(null, Typeface.BOLD);
     rep.setGravity(Gravity.CENTER);
-    rep.setPadding(dp(12), dp(8), dp(12), dp(8));
+    rep.setPadding(dp(12), dp(4), dp(12), dp(4));
     rep.setOnClickListener(v -> onReply.run());
     meta.addView(rep);
     UiMetrics.enforceMinTouchTarget(rep, 48);
@@ -7822,7 +9044,7 @@ public class MainActivity extends Activity {
     LinearLayout like = column();
     like.setGravity(Gravity.CENTER);
     like.addView(icon("heart", 18, liked ? 0xfffe2c55 : MUTED), new LinearLayout.LayoutParams(dp(18), dp(18)));
-    TextView count = label(total > 0 ? String.valueOf(total) : "", 11, liked ? 0xfffe2c55 : MUTED);
+    TextView count = KinnectText.tabular(label(total > 0 ? String.valueOf(total) : "", 11, liked ? 0xfffe2c55 : MUTED));
     count.setPadding(0, dp(2), 0, 0);
     count.setGravity(Gravity.CENTER);
     like.addView(count);
@@ -8176,6 +9398,7 @@ public class MainActivity extends Activity {
                 "/api/me/avatar",
                 json("data", compressed.dataUrl),
                 d -> {
+                  avatarUploadInFlight = false;
                   JSONObject updated = d.optJSONObject("user");
                   if (updated == null) {
                     say(I18n.t("Không tải được hồ sơ mới. Vui lòng thử lại."));
@@ -8449,7 +9672,8 @@ public class MainActivity extends Activity {
               || System.currentTimeMillis() - lastAvatarMutationAt < 5000)
             return;
           JSONObject fresh = data.optJSONObject("user");
-          boolean styleChanged = fresh != null && !fresh.optString("storeStyle").equals(me.optString("storeStyle"));
+          boolean styleChanged = fresh != null && (!fresh.optString("storeStyle").equals(me.optString("storeStyle"))
+              || !fresh.optString("storeMembership").equals(me.optString("storeMembership")));
           boolean avatarChanged = fresh != null && !fresh.optString("avatar", "").equals(me.optString("avatar", ""));
           if (avatarChanged)
             applyUpdatedAvatar(fresh, null);
@@ -8636,11 +9860,28 @@ public class MainActivity extends Activity {
     View host = anchor != null && anchor.isAttachedToWindow() ? anchor : root;
     int[] at = new int[2];
     host.getLocationInWindow(at);
-    int width = bar.getMeasuredWidth(), screen = getResources().getDisplayMetrics().widthPixels;
-    int x = anchor == null ? (screen - width) / 2 : Math.max(dp(8), Math.min(screen - width - dp(8), at[0]));
-    int y = anchor == null ? getResources().getDisplayMetrics().heightPixels / 2
-        : Math.max(dp(40), at[1] - bar.getMeasuredHeight() - dp(8));
-    popup.showAtLocation(root, Gravity.TOP | Gravity.START, x, y);
+    int width = bar.getMeasuredWidth(), barH = bar.getMeasuredHeight();
+    int screenW = (root != null && root.getWidth() > 0) ? root.getWidth()
+        : getResources().getDisplayMetrics().widthPixels;
+    int screenH = (root != null && root.getHeight() > 0) ? root.getHeight()
+        : getResources().getDisplayMetrics().heightPixels;
+    int x;
+    int y;
+    if (anchor == null || !anchor.isAttachedToWindow()) {
+      x = (screenW - width) / 2;
+      y = screenH / 2;
+    } else {
+      int anchorCenterX = at[0] + host.getWidth() / 2;
+      x = Math.max(dp(8), Math.min(screenW - width - dp(8), anchorCenterX - width / 2));
+      int aboveY = at[1] - barH - dp(8);
+      if (aboveY >= dp(72)) {
+        y = aboveY;
+      } else {
+        int belowY = at[1] + host.getHeight() + dp(8);
+        y = Math.max(dp(40), Math.min(screenH - barH - dp(16), belowY));
+      }
+    }
+    popup.showAtLocation(host, Gravity.TOP | Gravity.START, x, y);
     try {
       if (anchor != null)
         anchor.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
@@ -8654,7 +9895,7 @@ public class MainActivity extends Activity {
     b.setAllCaps(false);
     b.setTextSize(13);
     b.setTextColor(active ? ACCENT_TEXT : TEXT);
-    b.setTypeface(Typeface.create(active ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+    b.setTypeface(active ? ApprovedTypography.medium(this) : ApprovedTypography.font(this, Typeface.NORMAL));
     b.setStateListAnimator(null);
     android.graphics.drawable.Drawable chipBg = pressable(active ? PRIMARY_SOFT : CARD, 999);
     if (!active && chipBg instanceof android.graphics.drawable.RippleDrawable)
@@ -8726,9 +9967,9 @@ public class MainActivity extends Activity {
   private TextView welcomeText(String text, int size, int color, boolean bold) {
     TextView v = label(text, size, color);
     v.setPadding(0, 0, 0, 0);
-    v.setLineSpacing(dp(3), 1f);
+    v.setLineSpacing(0f, 1.2f);
     if (bold)
-      v.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+      v.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     return v;
   }
 
@@ -8792,8 +10033,7 @@ public class MainActivity extends Activity {
     shell("", false);
     root.removeAllViews();
     root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { SOFT, BG, BG }));
-    getWindow().setStatusBarColor(SOFT);
-    getWindow().setNavigationBarColor(BG);
+    UiMetrics.styleSystemBars(this, SOFT, BG, !WebTheme.isDark(this));
     content = column();
     content.setPadding(dp(22), dp(12), dp(22), dp(10));
     root.addView(content, new LinearLayout.LayoutParams(-1, -1));
@@ -8804,7 +10044,6 @@ public class MainActivity extends Activity {
     language.setPadding(dp(10), 0, dp(10), 0);
     language.setGravity(Gravity.CENTER);
     language.setSingleLine(true);
-    language.setIncludeFontPadding(false);
     language.setMinWidth(dp(56));
     language.setBackground(pressable(0x00000000, 10));
     language.setContentDescription(I18n.t("Ngôn ngữ ứng dụng"));
@@ -8819,17 +10058,17 @@ public class MainActivity extends Activity {
     login.setGravity(Gravity.CENTER);
     login.setPadding(dp(16), 0, dp(16), 0);
     login.setSingleLine(true);
-    login.setIncludeFontPadding(false);
     login.setBackground(pressable(ACCENT, 12));
     login.setOnClickListener(v -> auth(false));
+    tactile(login);
     brand.addView(login, new LinearLayout.LayoutParams(-2, Math.max(dp(40), raw48)));
     UiMetrics.enforceMinTouchTarget(login, 48);
     content.addView(brand, new LinearLayout.LayoutParams(-1, Math.max(dp(44), raw48)));
 
-    TextView headline = welcomeText(I18n.t("Kết nối đúng gu.\nSống đúng mình."), 28, TEXT, true);
+    TextView headline = welcomeText(I18n.t("Kết nối bạn bè.\nChia sẻ mỗi ngày."), 28, TEXT, true);
     headline.setGravity(Gravity.CENTER);
     headline.setPadding(0, dp(14), 0, dp(6));
-    headline.setLineSpacing(dp(2), 1f);
+    headline.setLineSpacing(0f, 1.15f);
     headline.setMaxLines(2);
     headline.setAutoSizeTextTypeUniformWithConfiguration(22, 28, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
     content.addView(headline, new LinearLayout.LayoutParams(-1, -2));
@@ -8839,18 +10078,19 @@ public class MainActivity extends Activity {
         "Điện thoại minh họa luân phiên các tính năng Bảng tin, Khám phá, Video và Live. Chạm để chuyển tính năng."));
     content.addView(showcase, new LinearLayout.LayoutParams(-1, 0, 1));
 
-    LinearLayout start = authButton(null, I18n.t("Bắt đầu kết nối"), true);
+    LinearLayout start = authButton(null, I18n.t("Tạo tài khoản"), true);
     if (start.getChildCount() > 0 && start.getChildAt(0) instanceof TextView) {
       TextView startLabel = (TextView) start.getChildAt(0);
+      startLabel.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
       startLabel.setTextSize(16);
-      startLabel.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
+      startLabel.setAutoSizeTextTypeUniformWithConfiguration(12, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
     }
     start.setOnClickListener(v -> auth(true));
     LinearLayout.LayoutParams startLp = new LinearLayout.LayoutParams(-1, Math.max(dp(52), raw48));
     startLp.topMargin = dp(6);
     content.addView(start, startLp);
 
-    TextView note = welcomeText(I18n.t("Dành cho người từ 18 tuổi · Minh họa tính năng"), 12, MUTED, false);
+    TextView note = welcomeText(I18n.t("Nhắn tin · Gọi thoại & Video · Chia sẻ khoảnh khắc"), 12, MUTED, false);
     note.setGravity(Gravity.CENTER);
     note.setPadding(0, dp(8), 0, 0);
     content.addView(note, new LinearLayout.LayoutParams(-1, -2));
@@ -8877,7 +10117,7 @@ public class MainActivity extends Activity {
     int currentActive() {
       if (introTabOverride >= 0 && introTabOverride < 4)
         return introTabOverride;
-      boolean animate = android.animation.ValueAnimator.areAnimatorsEnabled();
+      boolean animate = UiMotion.enabled(MainActivity.this);
       return (manual + (animate ? (int) ((android.os.SystemClock.uptimeMillis() - clock) / 1500) : 0)) % 4;
     }
 
@@ -8958,50 +10198,62 @@ public class MainActivity extends Activity {
       icon.draw(canvas);
     }
 
-    android.graphics.Bitmap demoPhoto;
-
-    android.graphics.Bitmap decodeAssetThumbnail(String assetName) {
-      try (java.io.InputStream stream = getAssets().open(assetName)) {
-        byte[] bytes = NativeApi.read(stream, 8 * 1024 * 1024);
-        return MediaImageLoader.decodeSampledBitmap(bytes, 320);
-      } catch (Exception ignored) {
-        return null;
-      }
-    }
-
-    void photo(float x, float y, float w, float h, float topRadius, float bottomRadius) {
-      if (demoPhoto == null)
-        demoPhoto = decodeAssetThumbnail("welcome-profile.png");
-      if (demoPhoto == null)
-        return;
+    void drawGradientCard(float x, float y, float w, float h, float topRadius, float bottomRadius, int c1, int c2) {
       int saved = canvas.save();
       Path clip = new Path();
       float[] radii = { topRadius, topRadius, topRadius, topRadius, bottomRadius, bottomRadius, bottomRadius,
           bottomRadius };
       clip.addRoundRect(new RectF(x, y, x + w, y + h), radii, Path.Direction.CW);
       canvas.clipPath(clip);
-      box(x, y, w, h, 0, SOFT);
-      float ratio = Math.max(w / demoPhoto.getWidth(), h / demoPhoto.getHeight());
-      float rw = demoPhoto.getWidth() * ratio, rh = demoPhoto.getHeight() * ratio;
-      pen.setFilterBitmap(true);
-      canvas.drawBitmap(demoPhoto, null, new RectF(x + (w - rw) / 2f, y, x + (w + rw) / 2f, y + rh), pen);
+      pen.setStyle(Paint.Style.FILL);
+      pen.setShader(
+          new android.graphics.LinearGradient(x, y, x + w, y + h, c1, c2, android.graphics.Shader.TileMode.CLAMP));
+      canvas.drawRect(x, y, x + w, y + h, pen);
+      pen.setShader(null);
       canvas.restoreToCount(saved);
     }
 
-    void photo(float x, float y, float w, float h, float radius) {
-      photo(x, y, w, h, radius, radius);
+    void avatarInitial(String letter, float cx, float cy, float r, int c1, int c2) {
+      pen.setStyle(Paint.Style.FILL);
+      pen.setShader(new android.graphics.LinearGradient(cx - r, cy - r, cx + r, cy + r, c1, c2,
+          android.graphics.Shader.TileMode.CLAMP));
+      canvas.drawCircle(cx, cy, r, pen);
+      pen.setShader(null);
+      pen.setColor(WHITE);
+      pen.setTextAlign(Paint.Align.CENTER);
+      pen.setTextSize(r * 0.95f);
+      pen.setTypeface(ApprovedTypography.font(MainActivity.this, Typeface.BOLD));
+      canvas.drawText(letter, cx, cy + r * 0.34f, pen);
+      pen.setTextAlign(Paint.Align.LEFT);
     }
 
-    final android.graphics.Bitmap[] demoPeople = new android.graphics.Bitmap[4];
-
-    void personPhoto(int index, float x, float y, float w, float h, float topRadius, float bottomRadius) {
-      if (demoPeople[index] == null)
-        demoPeople[index] = decodeAssetThumbnail(
-            index == 0 ? "welcome-profile.png" : "welcome-profile-" + index + ".png");
-      android.graphics.Bitmap previous = demoPhoto;
-      demoPhoto = demoPeople[index];
-      photo(x, y, w, h, topRadius, bottomRadius);
-      demoPhoto = previous;
+    void scenicPostArt(float x, float y, float w, float h) {
+      drawGradientCard(x, y, w, h, 7, 7, 0xff6366f1, 0xffec4899);
+      int saved = canvas.save();
+      Path clip = new Path();
+      clip.addRoundRect(new RectF(x, y, x + w, y + h), 7, 7, Path.Direction.CW);
+      canvas.clipPath(clip);
+      pen.setStyle(Paint.Style.FILL);
+      pen.setColor(0x44fde047);
+      canvas.drawCircle(x + w * 0.72f, y + h * 0.32f, 22f, pen);
+      pen.setColor(0x551e1b4b);
+      Path hill1 = new Path();
+      hill1.moveTo(x, y + h);
+      hill1.lineTo(x, y + h * 0.68f);
+      hill1.quadTo(x + w * 0.35f, y + h * 0.48f, x + w * 0.7f, y + h * 0.72f);
+      hill1.lineTo(x + w, y + h * 0.62f);
+      hill1.lineTo(x + w, y + h);
+      hill1.close();
+      canvas.drawPath(hill1, pen);
+      pen.setColor(0x66312e81);
+      Path hill2 = new Path();
+      hill2.moveTo(x, y + h);
+      hill2.lineTo(x, y + h * 0.80f);
+      hill2.quadTo(x + w * 0.55f, y + h * 0.62f, x + w, y + h * 0.82f);
+      hill2.lineTo(x + w, y + h);
+      hill2.close();
+      canvas.drawPath(hill2, pen);
+      canvas.restoreToCount(saved);
     }
 
     void filledHeart(float x, float y, float s, int color) {
@@ -9056,7 +10308,7 @@ public class MainActivity extends Activity {
       glyph(miniLogo, 104, 48, 18, WHITE);
       word("Kinnect", 126, 61.5f, 13.5f, ACCENT, true);
       glyph(WebIcons.load(MainActivity.this, "bell"), 239, 50, 12, TEXT);
-      photo(258, 48, 16, 16, 8);
+      avatarInitial("M", 266, 56, 8, 0xff6c47e0, 0xffec4899);
       word(I18n.t(tabs[index]), 105, 79, 8.2f, MUTED, false);
       if (index == 0) {
         circle(120, 104, 13.5f, SOFT);
@@ -9070,62 +10322,60 @@ public class MainActivity extends Activity {
         pen.setColor(ACCENT);
         canvas.drawCircle(156, 104, 15f, pen);
         pen.setStyle(Paint.Style.FILL);
-        personPhoto(0, 143, 91, 26, 26, 13, 13);
+        avatarInitial("M", 156, 104, 13, 0xff6c47e0, 0xffec4899);
         String authorShort = "Minh Anh";
         pen.setTextSize(6.8f);
         word(authorShort, 156 - pen.measureText(authorShort) / 2f, 126, 6.8f, MUTED, false);
         box(104, 135, 172, 25, 8, SOFT);
-        personPhoto(0, 109, 138.5f, 18, 18, 9, 9);
+        avatarInitial("M", 118, 147.5f, 9, 0xff6c47e0, 0xffec4899);
         word(I18n.t("Bạn đang nghĩ gì?"), 133, 150.5f, 7.8f, MUTED, false);
         box(104, 167, 172, 199, 10, SOFT);
-        personPhoto(0, 111, 174, 20, 20, 10, 10);
-        word("Minh Anh · 27", 136, 182.5f, 8.2f, TEXT, true);
-        word(I18n.t("Hồ sơ minh họa"), 136, 192.5f, 6.8f, MUTED, false);
-        word(I18n.t("Tập luyện mỗi ngày"), 111, 206.5f, 8f, TEXT, false);
-        personPhoto(0, 111, 213, 158, 125, 7, 7);
+        avatarInitial("M", 121, 184, 10, 0xff6c47e0, 0xffec4899);
+        word("Minh Anh", 136, 182.5f, 8.2f, TEXT, true);
+        word(I18n.t("Vừa xong · Bạn bè"), 136, 192.5f, 6.8f, MUTED, false);
+        word(I18n.t("Hoàng hôn cuối tuần cùng hội bạn"), 111, 206.5f, 8f, TEXT, false);
+        scenicPostArt(111, 213, 158, 125);
         filledHeart(113, 346, 12, 0xffec4899);
         filledBubble(136, 346, 12, MUTED);
         glyph(WebIcons.load(MainActivity.this, "forward"), 159, 345, 13, MUTED);
       } else if (index == 1) {
         box(104, 89, 172, 22, 7, SOFT);
-        word(I18n.t("Dành cho bạn"), 112, 102.5f, 7.5f, ACCENT, true);
+        word(I18n.t("Gợi ý kết bạn"), 112, 102.5f, 7.5f, ACCENT, true);
         String followTab = I18n.t("Đang theo dõi");
         pen.setTextSize(7.5f);
         pen.setTypeface(ApprovedTypography.font(MainActivity.this, Typeface.BOLD));
         word(followTab, 268 - pen.measureText(followTab), 102.5f, 7.5f, TEXT, true);
         box(104, 117, 172, 22, 7, SOFT);
         glyph(WebIcons.load(MainActivity.this, "search"), 110, 123, 10, MUTED);
-        word(I18n.t("Tên đăng nhập"), 124, 131, 7.8f, MUTED, false);
-        String[] people = { "Minh Anh, 27", "Gia Huy, 28", "Hoàng Nam, 30", "Quang Minh, 26" };
+        word(I18n.t("Tìm bạn bè…"), 124, 131, 7.8f, MUTED, false);
+        String[] people = { "Minh Anh", "Gia Huy", "Linh Chi", "Quang Minh" };
+        String[] letters = { "M", "G", "L", "Q" };
+        int[][] grads = { { 0xff6c47e0, 0xffa855f7 }, { 0xff2563eb, 0xff38bdf8 }, { 0xffec4899, 0xfff97316 },
+            { 0xff10b981, 0xff14b8a6 } };
         for (int i = 0; i < 4; i++) {
           float px = 104 + (i % 2) * 90, py = 147 + (i / 2) * 112;
           box(px, py, 82, 104, 8, SOFT);
-          personPhoto(i, px, py, 82, 83, 8, 0);
+          drawGradientCard(px, py, 82, 83, 8, 0, grads[i][0], grads[i][1]);
+          avatarInitial(letters[i], px + 41, py + 41.5f, 18, 0x44ffffff, 0x22ffffff);
           pen.setTextSize(7.4f);
           pen.setTypeface(ApprovedTypography.font(MainActivity.this, Typeface.BOLD));
           float labelX = px + (82 - pen.measureText(people[i])) / 2f;
           word(people[i], labelX, py + 96, 7.4f, TEXT, true);
         }
       } else if (index == 2) {
-        personPhoto(1, 104, 89, 172, 279, 10, 10);
-        int scrim = canvas.save();
-        Path clip = new Path();
-        clip.addRoundRect(new RectF(104, 89, 276, 368), 10, 10, Path.Direction.CW);
-        canvas.clipPath(clip);
-        pen.setStyle(Paint.Style.FILL);
-        pen.setShader(new android.graphics.LinearGradient(0, 318, 0, 368, 0x00000000, 0x78000000,
-            android.graphics.Shader.TileMode.CLAMP));
-        canvas.drawRect(104, 318, 276, 368, pen);
-        pen.setShader(null);
-        canvas.restoreToCount(scrim);
-        word("@minhanh_demo", 112, 358, 8.5f, WHITE, true);
+        drawGradientCard(104, 89, 172, 279, 10, 10, 0xff312e81, 0xffbe185d);
+        circle(190, 222, 22, 0x44ffffff);
+        glyph(WebIcons.load(MainActivity.this, "play"), 181, 213, 18, WHITE);
+        word("@minhanh_daily", 112, 358, 8.5f, WHITE, true);
       } else {
-        personPhoto(2, 104, 89, 172, 279, 10, 10);
+        drawGradientCard(104, 89, 172, 279, 10, 10, 0xff1e1b4b, 0xff6d28d9);
         box(111, 97, 34, 16, 8, 0xffdb2777);
         pen.setTextSize(7.2f);
         pen.setTypeface(ApprovedTypography.font(MainActivity.this, Typeface.BOLD));
         float liveW = pen.measureText("LIVE");
         word("LIVE", 111 + (34 - liveW) / 2f, 107.8f, 7.2f, WHITE, true);
+        avatarInitial("K", 190, 210, 28, 0xff7c3aed, 0xffec4899);
+        word(I18n.t("Trò chuyện & Chơi game"), 122, 260, 8.5f, WHITE, true);
       }
     }
 
@@ -9172,7 +10422,7 @@ public class MainActivity extends Activity {
       c.translate((getWidth() - 380 * scale) / 2f, (getHeight() - 450 * scale) / 2f);
       c.scale(scale, scale);
       long elapsed = android.os.SystemClock.uptimeMillis() - clock;
-      boolean animate = introTabOverride < 0 && android.animation.ValueAnimator.areAnimatorsEnabled();
+      boolean animate = introTabOverride < 0 && UiMotion.enabled(MainActivity.this);
       int index = currentActive();
       float phase = animate ? (elapsed % 1500) / 1500f : 0f;
       concentricRings();
@@ -9386,7 +10636,7 @@ public class MainActivity extends Activity {
             getPackageName()));
         b.addView(mark, new LinearLayout.LayoutParams(dp(24), dp(24)));
         TextView t = label(google ? "Google" : "Facebook", 15, TEXT);
-        t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        t.setTypeface(ApprovedTypography.medium(this));
         t.setPadding(dp(12), 0, 0, 0);
         b.addView(t);
         b.setContentDescription(I18n.t("Tiếp tục với ") + (google ? "Google" : "Facebook"));
@@ -9398,6 +10648,7 @@ public class MainActivity extends Activity {
             say(I18n.t("Không mở được trình duyệt."));
           }
         });
+        tactile(b);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(56), 1);
         if (i > 0)
           p.leftMargin = dp(12);
@@ -9505,7 +10756,7 @@ public class MainActivity extends Activity {
     backRow.setGravity(Gravity.CENTER_VERTICAL);
     backRow.addView(icon("arrow_left", 18, TEXT), new LinearLayout.LayoutParams(dp(18), dp(18)));
     TextView backText = label(I18n.t("Quay lại"), 14, TEXT);
-    backText.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    backText.setTypeface(ApprovedTypography.medium(this));
     backText.setPadding(dp(8), 0, 0, 0);
     backRow.addView(backText);
     backRow.setPadding(0, dp(8), dp(12), dp(8));
@@ -9519,7 +10770,7 @@ public class MainActivity extends Activity {
     langChip.setBackground(outlined(CARD, 99));
     langChip.addView(icon("globe", 14, ACCENT_TEXT), new LinearLayout.LayoutParams(dp(14), dp(14)));
     TextView langLabel = label(I18n.current().equals("en") ? "EN" : "VI", 12, TEXT);
-    langLabel.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+    langLabel.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     langLabel.setPadding(dp(5), 0, 0, 0);
     langChip.addView(langLabel);
     langChip.setContentDescription(I18n.t("Tiếng Việt / English"));
@@ -9586,7 +10837,7 @@ public class MainActivity extends Activity {
           }, () -> reset.setEnabled(true));
     });
     TextView supportLink = label(I18n.t("Nhờ quản trị viên hỗ trợ"), 14, ACCENT_TEXT);
-    supportLink.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+    supportLink.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     supportLink.setGravity(Gravity.CENTER);
     supportLink.setPadding(dp(12), dp(12), dp(12), dp(12));
     supportLink.setOnClickListener(v -> forgotSupport());
@@ -9719,7 +10970,7 @@ public class MainActivity extends Activity {
         c.setGravity(Gravity.CENTER);
         c.setPadding(dp(10), dp(8), dp(10), dp(8));
         c.setBackground(background(SOFT, 16));
-        TextView n = label(it[0], 18, TEXT);
+        TextView n = KinnectText.tabular(label(it[0], 18, TEXT));
         n.setTypeface(null, Typeface.BOLD);
         n.setGravity(Gravity.CENTER);
         n.setPadding(0, 0, 0, 0);
@@ -9728,9 +10979,11 @@ public class MainActivity extends Activity {
         l.setPadding(0, 0, 0, 0);
         c.addView(n);
         c.addView(l);
-        if (!it[2].isEmpty())
+        if (!it[2].isEmpty()) {
           c.setOnClickListener(
               v -> connections(u, it[2], it[1].substring(0, 1).toUpperCase(Locale.ROOT) + it[1].substring(1)));
+          tactile(c);
+        }
         r.addView(c, new LinearLayout.LayoutParams(0, -2, 1));
         if (!it[2].isEmpty())
           UiMetrics.enforceMinTouchTarget(c, 48);
@@ -9785,12 +11038,14 @@ public class MainActivity extends Activity {
     try {
       for (int i = start; i < end; i++)
         postCard(posts.optJSONObject(i));
-      for (int i = startIndex; i < targetContainer.getChildCount(); i++) {
-        View card = targetContainer.getChildAt(i);
-        card.setAlpha(0f);
-        card.setTranslationY(dp(14));
-        card.animate().alpha(1f).translationY(0f).setDuration(WebDesign.MOTION_BASE)
-            .setStartDelay(Math.min(220, (i - startIndex) * 35L)).start();
+      if (UiMotion.enabled(this)) {
+        for (int i = startIndex; i < targetContainer.getChildCount(); i++) {
+          View card = targetContainer.getChildAt(i);
+          card.setAlpha(0f);
+          card.setTranslationY(dp(14));
+          card.animate().alpha(1f).translationY(0f).setDuration(WebDesign.MOTION_BASE)
+              .setStartDelay(Math.min(220, (i - startIndex) * 35L)).start();
+        }
       }
     } finally {
       content = savedContent;
@@ -9819,17 +11074,17 @@ public class MainActivity extends Activity {
     final boolean mine = p.optString("user_id").equals(me.optString("id"));
     LinearLayout c = card();
     c.setTag("post:" + p.optString("id") + ":" + p.toString());
-    c.setPadding(dp(14), dp(12), dp(14), dp(4));
+    c.setPadding(dp(16), dp(14), dp(16), dp(6));
     LinearLayout head = row();
     avatar(author, head, 40);
     LinearLayout who = column();
     who.setPadding(dp(10), 0, 0, 0);
-    TextView name = label(author.optString("name"), 15, TEXT);
+    TextView name = label(author.optString("name"), 14, TEXT);
     name.setTypeface(null, Typeface.BOLD);
     name.setPadding(0, 0, 0, 0);
     who.addView(name);
     LinearLayout meta = row();
-    meta.addView(label(ago(p.optLong("created")) + " · ", 12, MUTED));
+    meta.addView(label(ago(p.optLong("created")) + " · ", 11, MUTED));
     meta.addView(icon(p.optString("visibility").equals("followers") ? "profile" : "globe", 12, MUTED),
         new LinearLayout.LayoutParams(dp(12), dp(12)));
     meta.addView(
@@ -9902,7 +11157,7 @@ public class MainActivity extends Activity {
     }
     LinearLayout stats = row();
     stats.setPadding(0, dp(10), 0, dp(10));
-    final TextView reactSummary = label(reactionSummary(p), 13, MUTED);
+    final TextView reactSummary = KinnectText.tabular(label(reactionSummary(p), 13, MUTED));
     reactSummary.setGravity(Gravity.CENTER_VERTICAL);
     reactSummary.setOnClickListener(v -> {
       if (p.optInt("likes") > 0)
@@ -9912,9 +11167,9 @@ public class MainActivity extends Activity {
     stats.addView(reactSummary, new LinearLayout.LayoutParams(0, -2, 1));
     UiMetrics.enforceMinTouchTarget(reactSummary, 48);
     int sharesCount = p.optInt("shares", 0);
-    final TextView commentCount = label(
+    final TextView commentCount = KinnectText.tabular(label(
         p.optInt("comments") + I18n.t(" bình luận") + (sharesCount > 0 ? " · " + sharesCount + I18n.t(" chia sẻ") : ""),
-        13, MUTED);
+        13, MUTED));
     commentCount.setGravity(Gravity.CENTER_VERTICAL);
     stats.addView(commentCount);
     UiMetrics.enforceMinTouchTarget(commentCount, 48);
@@ -10028,10 +11283,11 @@ public class MainActivity extends Activity {
             if (r[0].equals(k))
               glyph = r[1];
           boolean on = selected[0].equals(k);
-          TextView tab = label(k.equals("all") ? I18n.t("Tất cả ") + users.length() : glyph + " " + counts.get(k), 14,
-              on ? ACCENT_TEXT : MUTED);
+          TextView tab = KinnectText
+              .tabular(label(k.equals("all") ? I18n.t("Tất cả ") + users.length() : glyph + " " + counts.get(k), 14,
+                  on ? ACCENT_TEXT : MUTED));
           tab.setGravity(Gravity.CENTER);
-          tab.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+          tab.setTypeface(ApprovedTypography.medium(this));
           tab.setPadding(dp(12), dp(10), dp(12), dp(10));
           if (on)
             tab.setBackground(background(PRIMARY_SOFT, 99));
@@ -10065,7 +11321,7 @@ public class MainActivity extends Activity {
           LinearLayout who = column();
           who.setPadding(dp(10), 0, 0, 0);
           TextView n = label(u.optString("name"), 15, TEXT);
-          n.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+          n.setTypeface(ApprovedTypography.medium(this));
           who.addView(n);
           who.addView(label("@" + u.optString("username"), 12, MUTED));
           r.addView(who, new LinearLayout.LayoutParams(0, -2, 1));
@@ -10231,7 +11487,7 @@ public class MainActivity extends Activity {
       b.addView(i, new LinearLayout.LayoutParams(dp(20), dp(20)));
     }
     TextView t = label(text, 14, active ? ACCENT_TEXT : TEXT);
-    t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    t.setTypeface(ApprovedTypography.medium(this));
     t.setPadding(dp(8), 0, 0, 0);
     b.addView(t);
     b.setMinimumHeight(UiMetrics.dpRaw(this, 48));
@@ -10258,7 +11514,7 @@ public class MainActivity extends Activity {
     boolean on = glyph != null;
     react.removeAllViews();
     LinearLayout fresh = actionButton(on ? null : "smile", glyph, on ? reactionName(key) : I18n.t("Cảm xúc"), on);
-    if (on && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+    if (on && UiMotion.enabled(this)) {
       react.setScaleX(0.8f);
       react.setScaleY(0.8f);
       react.animate().scaleX(1.12f).scaleY(1.12f).setDuration(120)
@@ -10304,15 +11560,19 @@ public class MainActivity extends Activity {
       controls.setAnchorView(video);
       video.setMediaController(controls);
       video.setContentDescription(I18n.t("Video · Phát, tạm dừng và tua"));
+      FrameLayout videoWrap = new FrameLayout(this);
+      videoWrap.setBackground(background(SOFT, 12));
+      videoWrap.setClipToOutline(true);
+      videoWrap.addView(video, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
       LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(360));
       lp.setMargins(0, dp(8), 0, dp(4));
-      parent.addView(video, lp);
+      parent.addView(videoWrap, lp);
       return;
     }
     final ImageView image = new ImageView(this);
     image.setAdjustViewBounds(true);
     image.setScaleType(ImageView.ScaleType.FIT_CENTER);
-    image.setBackground(background(SOFT, 14));
+    image.setBackground(background(SOFT, 12));
     image.setClipToOutline(true);
     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
     lp.setMargins(0, dp(8), 0, dp(4));
@@ -10331,8 +11591,7 @@ public class MainActivity extends Activity {
     if (root.getChildCount() > 1)
       root.getChildAt(1).setVisibility(View.GONE);
     root.setBackgroundColor(0xff000000);
-    getWindow().setStatusBarColor(0xff000000);
-    getWindow().setNavigationBarColor(0xff000000);
+    UiMetrics.styleSystemBars(this, 0xff000000, 0xff000000, false);
     content.setPadding(0, 0, 0, 0);
     FrameLayout stage = new FrameLayout(this);
     ImageView image = new ImageView(this);
@@ -10459,10 +11718,12 @@ public class MainActivity extends Activity {
     root.setOnApplyWindowInsetsListener(null);
     root.setPadding(0, 0, 0, 0);
     root.setBackgroundColor(0xff000000);
-    getWindow().setStatusBarColor(Color.TRANSPARENT);
-    getWindow().setNavigationBarColor(0xff000000);
-    getWindow().getDecorView()
-        .setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+    int storyStatusColor = (Build.VERSION.SDK_INT >= 30 && Build.VERSION.SDK_INT < 35) ? 0xff000000 : Color.TRANSPARENT;
+    UiMetrics.styleSystemBars(this, storyStatusColor, 0xff000000, false);
+    if (Build.VERSION.SDK_INT < 30) {
+      getWindow().getDecorView()
+          .setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+    }
     FrameLayout stage = new FrameLayout(this);
     root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
     JSONObject media = st.optJSONObject("media");
@@ -11080,7 +12341,7 @@ public class MainActivity extends Activity {
     content.addView(box);
     request("GET", "/api/admin/password-resets", null, d -> {
       JSONArray rows = d.optJSONArray("requests");
-      box.addView(label(I18n.t("Yêu cầu quên mật khẩu"), 18, TEXT));
+      box.addView(label(I18n.t("Yêu cầu quên mật khẩu"), WebDesign.SECTION, TEXT));
       int open = 0;
       for (int i = 0; rows != null && i < rows.length(); i++) {
         final JSONObject r = rows.optJSONObject(i);
@@ -11091,7 +12352,8 @@ public class MainActivity extends Activity {
         c.setPadding(dp(14), dp(12), dp(14), dp(12));
         c.setBackground(background(CARD, 16));
         c.addView(
-            label("@" + r.optString("username") + (r.isNull("user_id") ? I18n.t(" · không tồn tại") : ""), 16, TEXT));
+            label("@" + r.optString("username") + (r.isNull("user_id") ? I18n.t(" · không tồn tại") : ""),
+                WebDesign.BODY, TEXT));
         c.addView(label(I18n.t("Liên hệ: ") + r.optString("contact")
             + (r.optString("note").isEmpty() ? "" : "\n" + r.optString("note")), 13, MUTED));
         LinearLayout acts = row();
@@ -11123,7 +12385,7 @@ public class MainActivity extends Activity {
     api.call("GET", "/api/music", null, (d, e, s) -> {
       if (isDestroyed())
         return;
-      box.addView(label(I18n.t("Thư viện nhạc"), 18, TEXT));
+      box.addView(label(I18n.t("Thư viện nhạc"), WebDesign.SECTION, TEXT));
       JSONArray tracks = d == null ? null : d.optJSONArray("tracks");
       if (tracks == null || tracks.length() == 0)
         box.addView(label(I18n.t("Chưa có bài nào."), 14, MUTED));
@@ -11148,8 +12410,8 @@ public class MainActivity extends Activity {
         }));
         LinearLayout tx = column();
         tx.setPadding(dp(8), 0, 0, 0);
-        tx.addView(label(t.optString("title"), 15, TEXT));
-        tx.addView(label(t.optString("artist") + " · " + t.optString("license"), 11, MUTED));
+        tx.addView(label(t.optString("title"), WebDesign.BODY, TEXT));
+        tx.addView(label(t.optString("artist") + " · " + t.optString("license"), WebDesign.META, MUTED));
         r.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
         r.addView(
             chip("Xoá", false, () -> confirm(I18n.t("Xoá bài “") + t.optString("title") + I18n.t("” khỏi thư viện?"),
@@ -11176,11 +12438,14 @@ public class MainActivity extends Activity {
     source.setHint(I18n.t("Link nguồn (không bắt buộc)"));
     final CheckBox rights = new CheckBox(this);
     rights.setText(I18n.t("Tôi có quyền dùng và chia sẻ bài này trên Kinnect."));
+    rights.setMinHeight(UiMetrics.dpRaw(this, 48));
+    rights.setMinimumHeight(UiMetrics.dpRaw(this, 48));
     box.addView(title);
     box.addView(artist);
     box.addView(license);
     box.addView(source);
     box.addView(rights);
+    UiMetrics.enforceMinTouchTarget(rights, 48);
     new Sheet(this).setTitle(I18n.t("Thêm bài vào thư viện")).setView(box)
         .setPositiveButton(I18n.t("Tải lên"), (d, w) -> {
           say(I18n.t("Đang tải nhạc lên…"));
@@ -11321,11 +12586,11 @@ public class MainActivity extends Activity {
 
   private View messageTool(String iconName, String description, int color, Runnable action) {
     FrameLayout control = new FrameLayout(this);
-    control.addView(icon(iconName, 16, color), new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+    control.addView(icon(iconName, 15, color), new FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER));
     control.setContentDescription(description);
     control.setOnClickListener(v -> action.run());
-    control.setLayoutParams(new LinearLayout.LayoutParams(dp(30), dp(28)));
-    return UiMetrics.wrapMinTouchTarget(this, control, 48);
+    control.setLayoutParams(new LinearLayout.LayoutParams(dp(26), dp(22)));
+    return control;
   }
 
   private android.app.Dialog messageMenu(final String kind, final JSONObject m, boolean own, final String sourcePath,
@@ -11409,7 +12674,7 @@ public class MainActivity extends Activity {
   }
 
   private void styleChatName(EditText input) {
-    input.setTextSize(15);
+    input.setTextSize(14);
     input.setTextColor(TEXT);
     input.setHintTextColor(MUTED);
     input.setSingleLine(true);
@@ -11810,7 +13075,7 @@ public class MainActivity extends Activity {
       spkBtn[0] = button(speakerOn[0] ? I18n.t("Loa ngoài: Bật") : I18n.t("Loa ngoài: Tắt"), () -> {
         speakerOn[0] = !speakerOn[0];
         if (audioMgr != null)
-          audioMgr.setSpeakerphoneOn(speakerOn[0]);
+          NativeCalls.applySpeakerRoute(audioMgr, speakerOn[0]);
         spkBtn[0].setText(speakerOn[0] ? I18n.t("Loa ngoài: Bật") : I18n.t("Loa ngoài: Tắt"));
       });
       LinearLayout.LayoutParams ctrlLp1 = new LinearLayout.LayoutParams(0, -2, 1);
@@ -11850,6 +13115,7 @@ public class MainActivity extends Activity {
         if (audioConfigured[0] && audioMgr != null) {
           audioConfigured[0] = false;
           try {
+            NativeCalls.clearCommunicationRoute(audioMgr);
             audioMgr.setMode(prevAudioMode[0]);
             audioMgr.setSpeakerphoneOn(prevSpeaker[0]);
           } catch (Exception ignored) {
@@ -12060,8 +13326,7 @@ public class MainActivity extends Activity {
             if (audioMgr != null) {
               prevAudioMode[0] = audioMgr.getMode();
               prevSpeaker[0] = audioMgr.isSpeakerphoneOn();
-              audioMgr.setMode(android.media.AudioManager.MODE_IN_COMMUNICATION);
-              audioMgr.setSpeakerphoneOn(speakerOn[0]);
+              NativeCalls.applySpeakerRoute(audioMgr, speakerOn[0]);
               audioConfigured[0] = true;
             }
             mediaControls.setVisibility(View.VISIBLE);
@@ -12732,19 +13997,19 @@ public class MainActivity extends Activity {
     box.addView(chatReplyBanner, new LinearLayout.LayoutParams(-1, -2));
     LinearLayout bar = row();
     bar.setGravity(Gravity.CENTER_VERTICAL);
-    bar.setPadding(dp(4), dp(6), dp(8), dp(6));
-    ImageView clip = icon("attach", 22, ACCENT_TEXT);
-    clip.setPadding(dp(9), dp(9), dp(9), dp(9));
+    bar.setPadding(dp(6), dp(4), dp(6), dp(4));
+    int pillH = dp(36);
+    ImageView clip = icon("attach", 18, ACCENT_TEXT);
+    clip.setPadding(dp(8), dp(8), dp(8), dp(8));
     clip.setContentDescription(I18n.t("Đính kèm"));
     clip.setOnClickListener(v -> {
       attachTarget = path;
       pickFile(303, "*/*");
     });
-    clip.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
-    bar.addView(UiMetrics.wrapMinTouchTarget(this, clip, 48));
+    bar.addView(clip, new LinearLayout.LayoutParams(pillH, pillH));
     final EditText input = new KinnectInput(this);
     if (group && currentGroup != null) {
-      TextView mentionBtn = label("@", 16, ACCENT_TEXT);
+      TextView mentionBtn = label("@", 15, ACCENT_TEXT);
       mentionBtn.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
       mentionBtn.setGravity(Gravity.CENTER);
       mentionBtn.setPadding(0, 0, 0, 0);
@@ -12757,8 +14022,9 @@ public class MainActivity extends Activity {
         input.setSelection(input.length());
         input.requestFocus();
       });
-      mentionBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
-      bar.addView(UiMetrics.wrapMinTouchTarget(this, mentionBtn, 48));
+      LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(pillH, pillH);
+      mp.leftMargin = dp(2);
+      bar.addView(mentionBtn, mp);
     }
     input.setHint(I18n.t("Nhắn tin..."));
     input.setContentDescription(I18n.t("Tin nhắn"));
@@ -12766,26 +14032,28 @@ public class MainActivity extends Activity {
     input.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(2000) });
     input.setTextColor(TEXT);
     input.setHintTextColor(MUTED);
-    input.setTextSize(15);
-    input.setPadding(dp(16), dp(10), dp(16), dp(10));
+    input.setTextSize(WebDesign.META);
+    input.setIncludeFontPadding(false);
     input.setGravity(Gravity.CENTER_VERTICAL);
     input.setBackground(background(SOFT, 999));
+    input.setMinHeight(pillH);
+    input.setMinimumHeight(pillH);
+    input.setPadding(dp(14), dp(6), dp(14), dp(6));
     input.setSingleLine(true);
-    int raw48 = UiMetrics.dpRaw(this, 48);
-    LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, Math.max(dp(44), raw48), 1);
-    ip.setMargins(dp(2), 0, dp(6), 0);
+    LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, pillH, 1);
+    ip.setMargins(dp(4), 0, dp(6), 0);
     bar.addView(input, ip);
-    UiMetrics.enforceMinTouchTarget(input, 48);
     if (group && currentGroup != null)
       installMentions(input, currentGroup);
     FrameLayout send = new FrameLayout(this);
     send.setBackground(new android.graphics.drawable.RippleDrawable(
         android.content.res.ColorStateList.valueOf(0x33ffffff), brandGradient(999), null));
-    send.addView(icon("send", 20, WHITE), new FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER));
-    send.setContentDescription(I18n.t("Gửi"));
+    send.addView(icon("send", 16, WHITE), new FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER));
+    final FrameLayout sendWrap = send;
+    sendWrap.setContentDescription(I18n.t("Gửi"));
     final Runnable load = () -> loadChat(path, list, msgScroll, group, u);
     chatActiveInput = input;
-    send.setOnClickListener(v -> {
+    sendWrap.setOnClickListener(v -> {
       String text = input.getText().toString().trim();
       if (text.isEmpty())
         return;
@@ -12795,7 +14063,7 @@ public class MainActivity extends Activity {
           bodyJson.put("replyToId", chatReplyTarget.optString("id"));
         } catch (JSONException ignored) {
         }
-      submitText(input, send, path, bodyJson, d -> {
+      submitText(input, sendWrap, path, bodyJson, d -> {
         chatReplyTarget = null;
         updateChatReplyBanner();
         chatForceScrollBottom = true;
@@ -12803,8 +14071,8 @@ public class MainActivity extends Activity {
         load.run();
       });
     });
-    tactile(send);
-    bar.addView(send, new LinearLayout.LayoutParams(Math.max(dp(46), raw48), Math.max(dp(46), raw48)));
+    tactile(sendWrap);
+    bar.addView(sendWrap, new LinearLayout.LayoutParams(pillH, pillH));
     box.addView(bar);
     lastMessages = "";
     aiChatReload = load;
@@ -12962,26 +14230,34 @@ public class MainActivity extends Activity {
     }
     final String base = "/api/chat-messages/" + (group ? "group" : "direct") + "/" + m.optString("id");
     LinearLayout tools = row();
+    tools.setBackground(null);
     if (!m.optBoolean("recalled")) {
-      tools.addView(messageTool("comment", I18n.t("Trả lời tin nhắn"), toolColor, () -> {
-        chatReplyTarget = m;
-        updateChatReplyBanner();
-        if (chatActiveInput != null)
-          chatActiveInput.requestFocus();
-      }));
-      View reaction = messageTool("smile", I18n.t("Cảm xúc tin nhắn"), toolColor, () -> reactionBar(null,
-          w -> request("POST", base + "/reaction",
-              json("reaction", REACTIONS[w][0].equals(m.optString("myReaction")) ? JSONObject.NULL : REACTIONS[w][0]),
-              result -> refresh.run())));
+      final View[] reactionAnchor = new View[1];
+      View reaction = messageTool("smile", I18n.t("Cảm xúc tin nhắn"), toolColor,
+          () -> reactionBar(reactionAnchor[0],
+              w -> request("POST", base + "/reaction",
+                  json("reaction",
+                      REACTIONS[w][0].equals(m.optString("myReaction")) ? JSONObject.NULL : REACTIONS[w][0]),
+                  result -> refresh.run())));
+      reactionAnchor[0] = reaction;
       if (rx.length() > 0) {
         reaction.setContentDescription(I18n.t("Cảm xúc tin nhắn") + ": " + rx);
         reaction.setTooltipText(String.valueOf(reaction.getContentDescription()));
       }
       tools.addView(reaction);
+      footer.addView(tools);
+      final View hitTarget = reaction;
+      footer.post(() -> {
+        if (!footer.isAttachedToWindow())
+          return;
+        android.graphics.Rect rect = new android.graphics.Rect();
+        hitTarget.getDrawingRect(rect);
+        footer.offsetDescendantRectToMyCoords(hitTarget, rect);
+        int pad = dp(12);
+        rect.inset(-pad, -pad);
+        footer.setTouchDelegate(new android.view.TouchDelegate(rect, hitTarget));
+      });
     }
-    tools.addView(messageTool("more", I18n.t("Tùy chọn tin nhắn"), toolColor,
-        () -> messageMenu(group ? "group" : "direct", m, own, path, refresh)));
-    footer.addView(tools);
     return footer;
   }
 
@@ -13102,7 +14378,7 @@ public class MainActivity extends Activity {
         bubble.addView(icon("message_circle", 26, ACCENT_TEXT),
             new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
         hello.addView(bubble, new LinearLayout.LayoutParams(dp(60), dp(60)));
-        TextView ht = label(I18n.t("Hãy gửi lời chào đầu tiên!"), 15, MUTED);
+        TextView ht = label(I18n.t("Hãy gửi lời chào đầu tiên!"), 14, MUTED);
         ht.setPadding(0, dp(12), 0, 0);
         ht.setGravity(Gravity.CENTER);
         hello.addView(ht, new LinearLayout.LayoutParams(-1, -2));
@@ -13124,7 +14400,7 @@ public class MainActivity extends Activity {
           nextList.addView(sep, sp);
         }
         LinearLayout bubble = column();
-        bubble.setPadding(dp(14), dp(9), dp(14), dp(7));
+        bubble.setPadding(dp(12), dp(7), dp(12), dp(5));
         GradientDrawable shape = background(own
             ? (StoreStyle.chatColor(me.optString("storeStyle")) != 0 ? StoreStyle.chatColor(me.optString("storeStyle"))
                 : ACCENT)
@@ -13196,7 +14472,7 @@ public class MainActivity extends Activity {
         }
         String body = m.optBoolean("recalled") ? "Tin nhắn đã được thu hồi" : decodeEntities(m.optString("body"));
         if (!body.isEmpty()) {
-          TextView t = label(body, 15, own ? WHITE : TEXT);
+          TextView t = label(body, 14, own ? WHITE : TEXT);
           t.setPadding(0, 0, 0, 0);
           if (group && !m.optBoolean("recalled")) {
             android.text.SpannableString rich = new android.text.SpannableString(body);
@@ -13252,27 +14528,35 @@ public class MainActivity extends Activity {
       if (followBottom) {
         scroll.getViewTreeObserver().addOnPreDrawListener(new android.view.ViewTreeObserver.OnPreDrawListener() {
 
-  public boolean onPreDraw() {
-    scroll.getViewTreeObserver().removeOnPreDrawListener(this);
-    int bottomY = Math.max(0, list.getHeight() - scroll.getHeight());
-    scroll.scrollTo(0, bottomY);
-    return true;
-  }});scroll.post(()->scroll.scrollTo(0,Math.max(0,list.getHeight()-scroll.getHeight())));}else{scroll.post(()->scroll.scrollTo(0,previousY));}},()->{list.setTag(Boolean.FALSE);
+          public boolean onPreDraw() {
+            scroll.getViewTreeObserver().removeOnPreDrawListener(this);
+            int bottomY = Math.max(0, list.getHeight() - scroll.getHeight());
+            scroll.scrollTo(0, bottomY);
+            return true;
+          }
+        });
+        scroll.post(() -> scroll.scrollTo(0, Math.max(0, list.getHeight() - scroll.getHeight())));
+      } else {
+        scroll.post(() -> scroll.scrollTo(0, previousY));
+      }
+    }, () -> {
+      list.setTag(Boolean.FALSE);
 
-  View loading = list.findViewWithTag("loading");if(loading!=null)
-  {
-    list.removeView(loading);
-    list.addView(button(I18n.t("Tải lại tin nhắn"), () -> {
-      list.removeAllViews();
-      list.addView(loadingState(I18n.t("Đang tải tin nhắn…")));
-      loadChat(path, list, scroll, group, other);
-    }));
-  }if(chatPendingReload&&list.isAttachedToWindow())
-  {
-    chatPendingReload = false;
-    loadChat(path, list, scroll, group, other);
+      View loading = list.findViewWithTag("loading");
+      if (loading != null) {
+        list.removeView(loading);
+        list.addView(button(I18n.t("Tải lại tin nhắn"), () -> {
+          list.removeAllViews();
+          list.addView(loadingState(I18n.t("Đang tải tin nhắn…")));
+          loadChat(path, list, scroll, group, other);
+        }));
+      }
+      if (chatPendingReload && list.isAttachedToWindow()) {
+        chatPendingReload = false;
+        loadChat(path, list, scroll, group, other);
+      }
+    });
   }
-  });}
 
   // Bình luận mở ngay dưới bài viết như web: bong bóng xám, "Thích · Trả lời ·
   // thời gian", ô "Viết bình luận…".
@@ -13295,26 +14579,31 @@ public class MainActivity extends Activity {
     bar.setGravity(Gravity.CENTER_VERTICAL);
     bar.setPadding(0, dp(6), 0, dp(10));
     avatar(me, bar, 32);
+    int raw48 = UiMetrics.dpRaw(this, 48);
+    int pillH = UiMetrics.dpRaw(this, 32);
+    int vInset = Math.max(0, (raw48 - pillH) / 2);
     final EditText input = new KinnectInput(this);
     input.setHint(I18n.t("Viết bình luận..."));
     input.setContentDescription(I18n.t("Viết bình luận"));
     input.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(1000) });
     input.setTextColor(TEXT);
     input.setHintTextColor(MUTED);
-    input.setTextSize(15);
+    input.setTextSize(WebDesign.META);
+    input.setIncludeFontPadding(false);
     input.setSingleLine(true);
-    input.setPadding(dp(14), 0, dp(14), 0);
-    input.setBackground(background(SOFT, 999));
-    LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, Math.max(dp(40), UiMetrics.dpRaw(this, 48)), 1);
+    input.setGravity(Gravity.CENTER_VERTICAL);
+    input.setBackground(new android.graphics.drawable.InsetDrawable(background(SOFT, 999), 0, vInset, 0, vInset));
+    input.setPadding(dp(12), vInset, dp(12), vInset);
+    LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(0, Math.max(pillH, raw48), 1);
     ip.setMargins(dp(8), 0, dp(4), 0);
     bar.addView(input, ip);
     UiMetrics.enforceMinTouchTarget(input, 48);
-    ImageView send = icon("send", 22, ACCENT_TEXT);
-    send.setPadding(dp(10), dp(10), dp(10), dp(10));
-    send.setContentDescription(I18n.t("Gửi bình luận"));
-    int raw48 = UiMetrics.dpRaw(this, 48);
-    bar.addView(send, new LinearLayout.LayoutParams(raw48, raw48));
-    UiMetrics.enforceMinTouchTarget(send, 48);
+    ImageView send = icon("send", 18, ACCENT_TEXT);
+    send.setPadding(dp(7), dp(7), dp(7), dp(7));
+    send.setLayoutParams(new LinearLayout.LayoutParams(pillH, pillH));
+    final FrameLayout sendWrap = UiMetrics.wrapMinTouchTarget(this, send, 48);
+    sendWrap.setContentDescription(I18n.t("Gửi bình luận"));
+    bar.addView(sendWrap);
     thread.addView(replying);
     thread.addView(bar);
     replying.setOnClickListener(v -> {
@@ -13370,7 +14659,7 @@ public class MainActivity extends Activity {
       }
     }, () -> {
     });
-    send.setOnClickListener(v -> {
+    sendWrap.setOnClickListener(v -> {
       String text = input.getText().toString().trim();
       if (text.isEmpty())
         return;
@@ -13380,7 +14669,7 @@ public class MainActivity extends Activity {
           payload.put("parentId", parent[0]);
         } catch (JSONException ignored) {
         }
-      submitText(input, send, base, payload, x -> {
+      submitText(input, sendWrap, base, payload, x -> {
         if (input.length() == 0) {
           parent[0] = null;
           replying.setVisibility(View.GONE);
@@ -13410,7 +14699,7 @@ public class MainActivity extends Activity {
     name.setTypeface(null, Typeface.BOLD);
     name.setPadding(0, 0, 0, 0);
     bubble.addView(name);
-    TextView text = label(c.optString("body"), 15, TEXT);
+    TextView text = label(c.optString("body"), 14, TEXT);
     text.setPadding(0, dp(1), 0, 0);
     bubble.addView(text);
     col.addView(bubble, new LinearLayout.LayoutParams(-2, -2));

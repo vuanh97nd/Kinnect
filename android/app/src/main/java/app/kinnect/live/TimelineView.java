@@ -33,7 +33,7 @@ final class TimelineView extends View {
   TimelineView(Context c, Host host) {
     super(c); this.host = host; dp = c.getResources().getDisplayMetrics().density; pps = 56 * dp;
     ruler = 22 * dp; mainTop = ruler + 6 * dp; mainH = 54 * dp; laneH = 26 * dp; laneGap = 5 * dp;
-    label.setTextSize(10.5f * dp); label.setColor(Color.WHITE); label.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    label.setTextSize(10.5f * dp); label.setColor(Color.WHITE); label.setTypeface(ApprovedTypography.medium(c)); label.setFontFeatureSettings("tnum");
     stroke.setStyle(Paint.Style.STROKE);
     transitionIcon = icon(c, "transition", 0xff201b2e); transitionOn = icon(c, "transition", Color.WHITE); plusIcon = icon(c, "add", 0xff201b2e);
     pinch = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -73,7 +73,7 @@ final class TimelineView extends View {
 
   @Override protected void onDraw(Canvas c) {
     pack(true); EditorProject p = host.project(); float w = getWidth(); float[] starts = p.starts(); float duration = p.duration();
-    c.drawColor(0xff15121d);
+    c.drawColor(0xff130f26);
     // Ruler: pick a tick spacing that leaves at least ~56dp between labels.
     float[] steps = { .25f, .5f, 1, 2, 5, 10, 15, 30, 60 }; float step = 60; for (float s : steps) if (s * pps >= 56 * dp) { step = s; break; }
     label.setColor(0xff8f86a3); label.setTextAlign(Paint.Align.CENTER);

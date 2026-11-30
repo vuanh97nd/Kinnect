@@ -48,10 +48,13 @@ public final class IncomingCallActivity extends Activity {
     getWindow().addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
         | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
         | WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-    getWindow().setStatusBarColor(Color.TRANSPARENT);
-    getWindow().setNavigationBarColor(Color.TRANSPARENT);
-    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    UiMetrics.styleSystemBars(this, Color.TRANSPARENT, Color.TRANSPARENT, false);
+    if (Build.VERSION.SDK_INT < 30) {
+      getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+          | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    } else {
+      getWindow().setDecorFitsSystemWindows(false);
+    }
     final boolean isDebug = (getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
     if (isDebug && getIntent() != null && getIntent().getBooleanExtra("ui_review_fixture", false)) {
       NativeApi.enableFixture(this, true);
@@ -136,9 +139,16 @@ public final class IncomingCallActivity extends Activity {
     col.setGravity(Gravity.CENTER_HORIZONTAL);
     col.setPadding(dp(24), dp(52), dp(24), dp(48));
     root.setOnApplyWindowInsetsListener((v, i) -> {
-      col.setPadding(dp(24), i.getSystemWindowInsetTop() + dp(36), dp(24), i.getSystemWindowInsetBottom() + dp(40));
+      col.setPadding(dp(24), i.getSystemWindowInsetTop() + dp(24), dp(24), i.getSystemWindowInsetBottom() + dp(28));
       return i;
     });
+
+    ScrollView upperScroll = new ScrollView(this);
+    upperScroll.setFillViewport(true);
+    upperScroll.setVerticalScrollBarEnabled(false);
+    LinearLayout upperCol = new LinearLayout(this);
+    upperCol.setOrientation(LinearLayout.VERTICAL);
+    upperCol.setGravity(Gravity.CENTER_HORIZONTAL);
 
     // Nhãn cuộc gọi dạng viên thuốc chuẩn Google Pixel Phone
     LinearLayout pill = new LinearLayout(this);
@@ -151,24 +161,25 @@ public final class IncomingCallActivity extends Activity {
     pill.setBackground(pillBg);
     TextView kind = text(video ? I18n.t("Kinnect · Cuộc gọi video đến") : I18n.t("Kinnect · Cuộc gọi thoại đến"), 13,
         0xffd3e3fd);
-    kind.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+    kind.setTypeface(ApprovedTypography.medium(this));
     pill.addView(kind, new LinearLayout.LayoutParams(-2, -2));
-    col.addView(pill, new LinearLayout.LayoutParams(-2, -2));
+    upperCol.addView(pill, new LinearLayout.LayoutParams(-2, -2));
 
     TextView who = text(name, 32, 0xfff2f0f8);
-    who.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+    who.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     who.setLetterSpacing(-0.01f);
     who.setGravity(Gravity.CENTER);
     who.setMaxLines(2);
     who.setEllipsize(android.text.TextUtils.TruncateAt.END);
-    who.setPadding(0, dp(22), 0, dp(4));
-    col.addView(who);
+    who.setPadding(0, dp(18), 0, dp(4));
+    upperCol.addView(who);
 
     TextView sub = text(I18n.t("Đang đổ chuông…"), 14.5f, 0xff9aa0a6);
-    col.addView(sub);
+    upperCol.addView(sub);
 
     FrameLayout halo = new FrameLayout(this);
-    int size = dp(216);
+    int screenH = getResources().getDisplayMetrics().heightPixels;
+    int size = Math.min(dp(216), Math.max(dp(136), screenH / 4));
     for (int k = 0; k < 3; k++) {
       View ring = new View(this);
       GradientDrawable g = new GradientDrawable();
@@ -177,31 +188,41 @@ public final class IncomingCallActivity extends Activity {
       g.setStroke(dp(1), 0x44a8c7fa);
       ring.setBackground(g);
       halo.addView(ring, new FrameLayout.LayoutParams(size, size, Gravity.CENTER));
-      ObjectAnimator sx = ObjectAnimator.ofFloat(ring, "scaleX", .55f, 1.04f);
-      ObjectAnimator sy = ObjectAnimator.ofFloat(ring, "scaleY", .55f, 1.04f);
-      ObjectAnimator a = ObjectAnimator.ofFloat(ring, "alpha", .85f, 0f);
-      for (ObjectAnimator o : new ObjectAnimator[] { sx, sy, a }) {
-        o.setRepeatCount(ValueAnimator.INFINITE);
-        o.setDuration(1900);
-        o.setStartDelay(k * 620L);
-        o.start();
-        animators.add(o);
+      if (UiMotion.enabled(this)) {
+        ObjectAnimator sx = ObjectAnimator.ofFloat(ring, "scaleX", .55f, 1.04f);
+        ObjectAnimator sy = ObjectAnimator.ofFloat(ring, "scaleY", .55f, 1.04f);
+        ObjectAnimator a = ObjectAnimator.ofFloat(ring, "alpha", .85f, 0f);
+        for (ObjectAnimator o : new ObjectAnimator[] { sx, sy, a }) {
+          o.setRepeatCount(ValueAnimator.INFINITE);
+          o.setDuration(1900);
+          o.setStartDelay(k * 620L);
+          o.start();
+          animators.add(o);
+        }
+      } else {
+        float st = 0.68f + k * 0.14f;
+        ring.setScaleX(st);
+        ring.setScaleY(st);
+        ring.setAlpha(0.42f - k * 0.11f);
       }
     }
+    int avatarSize = Math.min(dp(116), Math.round(size * 0.56f));
     TextView avatar = text(name.isEmpty() ? "K" : name.substring(0, 1).toUpperCase(), 44, 0xffffffff);
     avatar.setGravity(Gravity.CENTER);
-    avatar.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+    avatar.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     GradientDrawable av = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
         new int[] { 0xff6d28d9, 0xff4f46e5 });
     av.setShape(GradientDrawable.OVAL);
     av.setStroke(dp(2.5f), 0x55ffffff);
     avatar.setBackground(av);
-    halo.addView(avatar, new FrameLayout.LayoutParams(dp(116), dp(116), Gravity.CENTER));
+    halo.addView(avatar, new FrameLayout.LayoutParams(avatarSize, avatarSize, Gravity.CENTER));
     LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(size, size);
-    hp.topMargin = dp(32);
-    col.addView(halo, hp);
-
-    col.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1));
+    hp.topMargin = dp(20);
+    upperCol.addView(halo, hp);
+    upperScroll.addView(upperCol, new FrameLayout.LayoutParams(-1, -2));
+    LinearLayout.LayoutParams usp = new LinearLayout.LayoutParams(-1, 0, 1);
+    usp.bottomMargin = dp(12);
+    col.addView(upperScroll, usp);
 
     LinearLayout secondaryRow = new LinearLayout(this);
     secondaryRow.setGravity(Gravity.CENTER);
@@ -368,14 +389,16 @@ public final class IncomingCallActivity extends Activity {
       int haloSize = dp(96);
       container.addView(haloRing, new FrameLayout.LayoutParams(haloSize, haloSize, Gravity.CENTER));
 
-      ObjectAnimator hx = ObjectAnimator.ofFloat(haloRing, "scaleX", 0.78f, 1.14f);
-      ObjectAnimator hy = ObjectAnimator.ofFloat(haloRing, "scaleY", 0.78f, 1.14f);
-      ObjectAnimator ha = ObjectAnimator.ofFloat(haloRing, "alpha", 0.85f, 0.0f);
-      for (ObjectAnimator o : new ObjectAnimator[] { hx, hy, ha }) {
-        o.setRepeatCount(ValueAnimator.INFINITE);
-        o.setDuration(1400);
-        o.start();
-        animators.add(o);
+      if (UiMotion.enabled(this)) {
+        ObjectAnimator hx = ObjectAnimator.ofFloat(haloRing, "scaleX", 0.78f, 1.14f);
+        ObjectAnimator hy = ObjectAnimator.ofFloat(haloRing, "scaleY", 0.78f, 1.14f);
+        ObjectAnimator ha = ObjectAnimator.ofFloat(haloRing, "alpha", 0.85f, 0.0f);
+        for (ObjectAnimator o : new ObjectAnimator[] { hx, hy, ha }) {
+          o.setRepeatCount(ValueAnimator.INFINITE);
+          o.setDuration(1400);
+          o.start();
+          animators.add(o);
+        }
       }
     }
 
@@ -398,7 +421,7 @@ public final class IncomingCallActivity extends Activity {
     b.setContentDescription(label);
     b.setOnClickListener(v -> task.run());
 
-    if (isAnswer) {
+    if (isAnswer && UiMotion.enabled(this)) {
       ObjectAnimator bounce = ObjectAnimator.ofFloat(b, "translationY", 0, -dp(6), 0);
       bounce.setDuration(1100);
       bounce.setRepeatCount(ValueAnimator.INFINITE);
@@ -412,7 +435,7 @@ public final class IncomingCallActivity extends Activity {
     c.addView(container, new LinearLayout.LayoutParams(dp(96), dp(96)));
 
     TextView t = text(label, 14, 0xfff0f2f5);
-    t.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+    t.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
     t.setPadding(0, dp(8), 0, 0);
     t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     c.addView(t, new LinearLayout.LayoutParams(-1, -2));

@@ -5,6 +5,7 @@ final class KinnectInput extends EditText {
  KinnectInput(Context c){
   super(c);
   setTypeface(ApprovedTypography.font(c,Typeface.NORMAL));
+  setTextSize(WebDesign.BODY);
   int p = UiMetrics.dpRaw(c, 16);
   int pt = UiMetrics.dpRaw(c, 14);
   setPadding(p, pt, p, pt);

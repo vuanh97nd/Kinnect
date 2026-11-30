@@ -1,8 +1,8 @@
 {
   "reference": "https://app.kinnect.io.vn/",
   "reviewed": "2026-10-27",
-  "css_sha256": "3958539c0cb970c4dccebb2619ab655fa3ce95b484307a306f936b5e3132ce3e",
-  "icons_sha256": "bb32f29f6e6393484aeafb810788f28226f5d5d1d3ba7fe7c84c6bb615fd2c40",
+  "css_sha256": "ced1aded47761cee471c942997dd536a264f6cd5e69d66645f9e1a7213e69726",
+  "icons_sha256": "a56dfacfa6989ec3c4ac06fd91a813b9a3e7a4e2b9801ce2ced0d842961e338b",
   "colors": {
     "purple": [
       "#6c47e0",
@@ -18,11 +18,11 @@
     ],
     "bg": [
       "#f6f5fa",
-      "#151419"
+      "#0d0a1c"
     ],
     "card": [
       "#fff",
-      "#222128"
+      "#1a1430"
     ],
     "ink": [
       "#1f1d2b",
@@ -34,11 +34,11 @@
     ],
     "line": [
       "#e4e0ec",
-      "#38333f"
+      "#352c57"
     ],
     "wash": [
       "#f4f1fa",
-      "#2c2833"
+      "#261f45"
     ],
     "danger": [
       "#c2365a",

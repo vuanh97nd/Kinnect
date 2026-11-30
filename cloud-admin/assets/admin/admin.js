@@ -1280,7 +1280,7 @@ async function render(page, root, rev) {
       button(isFin ? '+ Đề nghị bù xu' : '+ Tạo phiếu phối hợp', () => isFin ? load('wallet') : newTicket(root), 'primary')
     );
     if (isAdmin && d.pendingWalletOps > 0) {
-      bannerBtns.append(button(`🪙 Duyệt ví (${d.pendingWalletOps})`, () => load('wallet'), 'warn-btn'));
+      bannerBtns.append(button(`🪙 Duyệt ví (${d.pendingWalletOps})`, () => load('wallet'), 'ops-btn warn-btn'));
     }
     if (isAdmin && d.securityAlerts > 0) {
       bannerBtns.append(button(`🚨 Cảnh báo AI (${d.securityAlerts})`, () => load('security'), 'danger'));
@@ -1933,6 +1933,26 @@ async function render(page, root, rev) {
 // ----------------------------------------------------
 // HỒ SƠ KHÁCH HÀNG 360° (CUSTOMER 360° DOSSIER MODAL)
 // ----------------------------------------------------
+function makeModalCloseX(modal) {
+  const closeX = el('button', '✕', 'modal-close-x');
+  closeX.type = 'button';
+  closeX.setAttribute('aria-label', 'Đóng hộp thoại');
+  closeX.onclick = () => modal.close();
+  return closeX;
+}
+
+function bindDialogBackdropClose(modal) {
+  if (!modal || modal.dataset.backdropBound === '1') return;
+  modal.dataset.backdropBound = '1';
+  modal.addEventListener('click', e => {
+    if (e.target !== modal) return;
+    const r = modal.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) {
+      modal.close();
+    }
+  });
+}
+
 async function openMember360Modal(query) {
   const clean = String(query || '').trim().replace(/^@/, '');
   if (!clean) return;
@@ -1942,14 +1962,28 @@ async function openMember360Modal(query) {
     modal.id = 'member-360-modal';
     document.body.append(modal);
   }
-  modal.replaceChildren(el('p', 'Đang tải Hồ sơ 360° của @' + clean + '…', 'muted'));
+  bindDialogBackdropClose(modal);
+  const loadSeq = Number(modal.dataset.loadSeq || 0) + 1;
+  modal.dataset.loadSeq = String(loadSeq);
+
+  const loadingFooter = el('div', undefined, 'dialog-actions');
+  const loadingClose = el('button', 'Đóng', 'primary');
+  loadingClose.type = 'button';
+  loadingClose.onclick = () => modal.close();
+  loadingFooter.append(loadingClose);
+  modal.replaceChildren(
+    makeModalCloseX(modal),
+    el('p', 'Đang tải Hồ sơ 360° của @' + clean + '…', 'muted'),
+    loadingFooter
+  );
   if (!modal.open) modal.showModal();
 
   try {
     const d = await api('member-360/' + encodeURIComponent(clean));
+    if (!modal.open || modal.dataset.loadSeq !== String(loadSeq)) return;
     const u = d.user;
     const rep = d.dossier?.reputation || { score: 100, tierLabel: 'Chuẩn mực (100/100)', canGoLive: true, canPost: true, canComment: true };
-    modal.replaceChildren();
+    modal.replaceChildren(makeModalCloseX(modal));
 
     const topBar = el('div', undefined, 'rep-dossier-header');
     const titleBox = el('div');
@@ -2075,10 +2109,17 @@ async function openMember360Modal(query) {
     footer.append(closeBtn);
     modal.append(footer);
   } catch (err) {
+    if (!modal.open || modal.dataset.loadSeq !== String(loadSeq)) return;
+    const errFooter = el('div', undefined, 'dialog-actions');
+    const errClose = el('button', 'Đóng', 'primary');
+    errClose.type = 'button';
+    errClose.onclick = () => modal.close();
+    errFooter.append(errClose);
     modal.replaceChildren(
+      makeModalCloseX(modal),
       el('h3', 'Không tìm thấy hồ sơ'),
       el('p', err.message, 'error'),
-      button('Đóng', () => modal.close(), 'primary')
+      errFooter
     );
   }
 }
@@ -2129,7 +2170,7 @@ async function renderReputationPage(root, rev) {
     else row.className = 'policy-row-severe';
 
     const caseCell = el('td', item.case); caseCell.style.fontWeight = '600';
-    const oldCell = el('td', item.old); oldCell.style.textDecoration = 'line-through'; oldCell.style.color = '#a094ab';
+    const oldCell = el('td', item.old, 'policy-old-cell');
     const newCell = el('td', item.new); newCell.style.fontWeight = '700';
     const actionCell = el('td', item.action);
 
@@ -2224,12 +2265,7 @@ function renderDossierView(container, dossier) {
   card.append(header);
 
   if (!dossier.violations?.length) {
-    const cleanNotice = el('div', '✨ Thành viên chuẩn mực: Điểm uy tín khởi tạo 100/100 điểm, tài khoản hoàn toàn trong sạch chưa có vi phạm nào.', 'information');
-    cleanNotice.style.margin = '14px 0 0 0';
-    cleanNotice.style.background = '#f2fbf6';
-    cleanNotice.style.borderColor = '#c6ebd6';
-    cleanNotice.style.color = '#1e7545';
-    cleanNotice.style.fontWeight = '600';
+    const cleanNotice = el('div', '✨ Thành viên chuẩn mực: Điểm uy tín khởi tạo 100/100 điểm, tài khoản hoàn toàn trong sạch chưa có vi phạm nào.', 'information information-good');
     card.append(cleanNotice);
   }
 
@@ -3590,7 +3626,8 @@ function openPostDetailModal(p) {
     modal.id = 'post-detail-modal';
     document.body.append(modal);
   }
-  modal.replaceChildren();
+  bindDialogBackdropClose(modal);
+  modal.replaceChildren(makeModalCloseX(modal));
 
   const title = el('h3', 'Chi tiết bài đăng của ' + (p.name || p.username));
   const meta = el('p', `Tác giả: @${p.username} | Thời gian: ${date(p.created)} | Quyền hiển thị: ${p.visibility || 'public'}`);

@@ -16,7 +16,7 @@ test('design/tokens.json defines complete 4pt spacing, radius, typography, motio
     'utf8'
   );
   assert.match(androidDesign, /CARD_RADIUS = 24/);
-  assert.match(androidDesign, /BODY = 15, LABEL = 14, META = 13, TITLE = 22, SECTION = 16/);
+  assert.match(androidDesign, /BODY = 14, LABEL = 13, META = 12, TITLE = 17, SECTION = 15/);
   assert.match(androidDesign, /MOTION_FAST = 140, MOTION_BASE = 220/);
   assert.match(androidDesign, /0xff2e9e66/);
 });

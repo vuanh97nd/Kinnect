@@ -3,6 +3,7 @@ import {STORE_PACKAGES} from '../lib/store-packages.js';
 import {STORE_PRODUCTS,storeAccountId} from '../lib/store.js';
 import {createPostgresWallet} from '../lib/postgres-wallet.js';
 import {DEFAULT_ECONOMY} from '../lib/economy.js';
+import {LIVE_GIFTS} from '../lib/live-gifts.js';
 const fail=(status,message)=>{throw Object.assign(Error(message),{status});};
 const effectivePrice=(p,giftPrices={})=>{
  if(p.kind==='gifts'&&Array.isArray(p.contents)){
@@ -40,11 +41,17 @@ export async function commerceState(client,userId){
  const style=(await client.query('SELECT style FROM kinnect_core.store_preferences WHERE user_id=$1',[userId])).rows[0]?.style||'';
  const membership=packages.includes('member_creator')?'member_creator':packages.includes('member_plus')?'member_plus':'';
  const packageExpiries=Object.fromEntries(purchases.filter(x=>!x.product_id.startsWith('gift_')).reduce((acc,x)=>{const cur=acc.get(x.product_id)||0;const exp=Number(x.expires);if(exp>cur)acc.set(x.product_id,exp);return acc;},new Map()));
- return {...wallet,adminAccess:false,unlimitedCoins:false,trialCoins:wallet.giftedCoins,packages:STORE_PACKAGES.map(x=>{const priceCoins=effectivePrice(x,config.data.giftPrices);return {...x,priceCoins,referenceVnd:priceCoins*config.data.vndPerCoin};}),packageExpiries,trialPackagePurchases:config.data.trialPackagePurchases,liveGameUntil:until(['live_game_30']),studioProUntil:studioUntil,studioVideoUntil,studioPhotoUntil,chatLiveFree:true,ownedPackages:packages,liveTheme:packages.includes(live)?live:'',membership,giftInventory:inventory,studioProFree:false,studioProPermanent:permanent.includes('kinnect_studio_pro'),products:STORE_PRODUCTS,owned,appearance:owned.includes(style)?style:'',accountId:storeAccountId(userId),billingReady:false,packageName:'app.kinnect.live',vndPerCoin:config.data.vndPerCoin,configVersion:Number(config.version)};
+ return {...wallet,adminAccess:false,unlimitedCoins:false,trialCoins:wallet.giftedCoins,packages:STORE_PACKAGES.map(x=>{const priceCoins=effectivePrice(x,config.data.giftPrices);return {...x,priceCoins,referenceVnd:priceCoins*config.data.vndPerCoin};}),packageExpiries,trialPackagePurchases:config.data.trialPackagePurchases,liveGameUntil:until(['live_game_30']),studioProUntil:studioUntil,studioVideoUntil,studioPhotoUntil,chatLiveFree:true,ownedPackages:packages,liveTheme:packages.includes(live)?live:'',membership,giftInventory:inventory,studioProFree:false,studioProPermanent:permanent.includes('kinnect_studio_pro'),products:[],owned,appearance:owned.includes(style)?style:'',accountId:storeAccountId(userId),billingReady:false,packageName:'app.kinnect.live',vndPerCoin:config.data.vndPerCoin,configVersion:Number(config.version)};
 }
 export async function commerceRoute({request,client,user,json}){
- const path=new URL(request.url).pathname;if(!path.startsWith('/api/store')&&path!=='/api/economy')return null;
+ const path=new URL(request.url).pathname;if(!path.startsWith('/api/store')&&path!=='/api/economy'&&path!=='/api/live/gifts')return null;
  try{
+  if(path==='/api/live/gifts'&&request.method==='GET'){
+   const state=await commerceState(client,user.id);
+   const row=(await client.query('SELECT data,version FROM kinnect_core.economy_config WHERE id=1')).rows[0];
+   const data={...DEFAULT_ECONOMY,...(row?.data||{})};
+   return json({enabled:data.trialGiftsEnabled,free:false,experience:true,version:Number(row?.version||1),vndPerCoin:data.vndPerCoin,signupBonusCoins:data.signupBonusEnabled?data.signupBonusCoins:0,quantities:[1,5,10,99],items:LIVE_GIFTS.map(g=>({id:g.id,name:g.name,legacy:g.legacy,tier:g.tier||'small',comboable:g.comboable!==false,costCoins:data.giftPrices[g.id]})),unlimitedCoins:false,balance:state.giftedCoins,inventory:(state.giftInventory||[]).filter(x=>x.source==='gifted')});
+  }
   if(path==='/api/economy'&&request.method==='GET'){const row=(await client.query('SELECT data,version FROM kinnect_core.economy_config WHERE id=1')).rows[0];const data={...DEFAULT_ECONOMY,...(row?.data||{})};return json({version:Number(row?.version||1),vndPerCoin:data.vndPerCoin,signupBonusCoins:data.signupBonusEnabled?data.signupBonusCoins:0,coinPacks:data.coinPacks.map(coins=>({id:'coins_'+coins,coins,referenceVnd:coins*data.vndPerCoin,checkoutEnabled:false})),checkoutEnabled:false});}
   if(path==='/api/store'&&request.method==='GET')return json(await commerceState(client,user.id));
   if(request.method!=='POST')return json({error:'Phương thức không hỗ trợ.'},405);

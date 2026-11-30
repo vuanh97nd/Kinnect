@@ -35,9 +35,20 @@ final class KinnectText extends TextView {
     return id;
   }
 
+  static <T extends TextView> T tabular(T tv) {
+    if (tv != null) {
+      tv.setFontFeatureSettings("tnum");
+    }
+    return tv;
+  }
+
   @Override
   public void setTypeface(Typeface face, int style) {
     try {
+      if (face != null && ApprovedTypography.isApproved(face) && style == face.getStyle()) {
+        super.setTypeface(face);
+        return;
+      }
       Typeface chosen = cachedFont(getContext(), style);
       if (chosen != null) {
         super.setTypeface(chosen);
@@ -51,6 +62,10 @@ final class KinnectText extends TextView {
 
   @Override
   public void setTypeface(Typeface face) {
+    if (face != null && ApprovedTypography.isApproved(face)) {
+      super.setTypeface(face);
+      return;
+    }
     setTypeface(face, face != null ? face.getStyle() : Typeface.NORMAL);
   }
 

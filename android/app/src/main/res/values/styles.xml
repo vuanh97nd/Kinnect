@@ -5,4 +5,4 @@
     <item name="android:navigationBarColor">#F6F5FA</item>
     <item name="android:windowLightStatusBar">true</item>
   </style>
-<style name="Kinnect.App.Light" parent="android:Theme.Material.Light.NoActionBar"><item name="android:fontFamily">@font/kinnect_family</item><item name="android:colorAccent">#7650D7</item></style><style name="Kinnect.App.Dark" parent="android:Theme.Material.NoActionBar"><item name="android:fontFamily">@font/kinnect_family</item><item name="android:colorAccent">#B9A4FF</item></style></resources>
+<style name="Kinnect.App.Light" parent="android:Theme.Material.Light.NoActionBar"><item name="android:fontFamily">@font/kinnect_family</item><item name="android:colorAccent">#7650D7</item></style><style name="Kinnect.App.Dark" parent="android:Theme.Material.NoActionBar"><item name="android:fontFamily">@font/kinnect_family</item><item name="android:colorAccent">#B9A4FF</item></style><style name="Kinnect.SheetAnimation" parent="android:Animation.Dialog"><item name="android:windowEnterAnimation">@anim/sheet_enter</item><item name="android:windowExitAnimation">@anim/sheet_exit</item></style></resources>

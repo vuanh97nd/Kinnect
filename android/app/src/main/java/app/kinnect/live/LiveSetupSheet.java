@@ -8,7 +8,7 @@ final class LiveSetupSheet {
  LiveSetupSheet(Activity a,boolean front,FxEngine fx){this.fx=fx;activity=a;this.front=front;}
  private int dp(int n){return Math.round(n*activity.getResources().getDisplayMetrics().density*WebDesign.UI_SCALE);}
  private int dpRaw(int n){return UiMetrics.dpRaw(activity,n);}
- private boolean isGameLiveSupported(){if(Distribution.PLAY)return false;try{return activity.getPackageManager().resolveService(new Intent(activity,LiveGameService.class),0)!=null;}catch(Exception e){return false;}}
+ private boolean isGameLiveSupported(){try{return activity.getPackageManager().resolveService(new Intent(activity,LiveGameService.class),0)!=null;}catch(Exception e){return false;}}
  private GradientDrawable box(int fill,int r,int strokeColor){GradientDrawable b=new GradientDrawable();b.setColor(fill);b.setCornerRadius(dp(r));if(strokeColor!=0)b.setStroke(Math.max(1,dp(1)),strokeColor);return b;}
  private TextView segTab(String text,String icon){
   TextView t=new KinnectText(activity);t.setText(I18n.t(text));t.setTextSize(12);t.setSingleLine(true);
@@ -107,7 +107,7 @@ final class LiveSetupSheet {
   LinearLayout body=new LinearLayout(activity);body.setOrientation(LinearLayout.VERTICAL);body.setTag("live:camera-setup");
   EditText title=new KinnectInput(activity);title.setSingleLine(true);title.setGravity(Gravity.CENTER_VERTICAL);title.setHint(I18n.t("Tiêu đề buổi Live"));title.setTextColor(ink);title.setHintTextColor(muted);title.setTextSize(14);title.setPadding(dp(14),0,dp(14),0);title.setBackground(box(soft,14,line));title.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});body.addView(title,new LinearLayout.LayoutParams(-1,dpRaw(48)));UiMetrics.enforceMinTouchTarget(title,48);
   TextView topicHeading=new KinnectText(activity);topicHeading.setText(I18n.t("Chủ đề buổi Live"));topicHeading.setTextSize(12);topicHeading.setTextColor(muted);topicHeading.setTypeface(ApprovedTypography.font(activity,Typeface.BOLD));LinearLayout.LayoutParams thLp=new LinearLayout.LayoutParams(-1,-2);thLp.topMargin=dp(12);thLp.bottomMargin=dp(6);body.addView(topicHeading,thLp);
-  final String[] topics={"Giao lưu kết bạn","Âm nhạc","Tâm sự","Hỏi đáp","Nghệ thuật"};
+  final String[] topics={"Giao lưu kết bạn","Chơi game","Âm nhạc","Tâm sự","Hỏi đáp","Nghệ thuật"};
   final java.util.List<TextView> topicChips=new java.util.ArrayList<>();
   final Runnable syncTopics=()->{
    for(int i=0;i<topicChips.size();i++){
@@ -133,7 +133,6 @@ final class LiveSetupSheet {
   TextView chat=segTab("Trò chuyện","video"),games=segTab("Chơi game","gamepad");
   modes.addView(chat,new LinearLayout.LayoutParams(0,dpRaw(48),1));UiMetrics.enforceMinTouchTarget(chat,48);
   modes.addView(games,new LinearLayout.LayoutParams(0,dpRaw(48),1));UiMetrics.enforceMinTouchTarget(games,48);
-  if(!gameSupported)modes.setVisibility(View.GONE);
   body.addView(modes,modesLp);
   gameOptions=new LinearLayout(activity);gameOptions.setOrientation(LinearLayout.VERTICAL);gameOptions.setVisibility(View.GONE);
   gameButton=new KinnectText(activity);gameButton.setText(I18n.t("Chọn game"));gameButton.setTextSize(13);gameButton.setTypeface(null,Typeface.BOLD);gameButton.setTextColor(ink);gameButton.setSingleLine(true);gameButton.setGravity(Gravity.CENTER_VERTICAL);gameButton.setMinHeight(dpRaw(48));gameButton.setMinimumHeight(dpRaw(48));gameButton.setPadding(dp(14),0,dp(14),0);gameButton.setBackground(box(soft,14,line));gameButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -144,8 +143,8 @@ final class LiveSetupSheet {
   LinearLayout.LayoutParams gbLp=new LinearLayout.LayoutParams(-1,dpRaw(48));gbLp.topMargin=dp(8);
   gameOptions.addView(gameButton,gbLp);UiMetrics.enforceMinTouchTarget(gameButton,48);
   CheckBox sound=new CheckBox(activity);sound.setText(I18n.t("Âm thanh game"));sound.setTextColor(ink);sound.setChecked(android.os.Build.VERSION.SDK_INT>=29);sound.setEnabled(android.os.Build.VERSION.SDK_INT>=29);
-  CheckBox comments=new CheckBox(activity);comments.setText(I18n.t("Bình luận nổi"));comments.setTextColor(ink);final boolean[] chatComments={true},gameOverlay={android.provider.Settings.canDrawOverlays(activity)};comments.setChecked(chatComments[0]);comments.setOnCheckedChangeListener((b,on)->{if(mode.equals("chat"))chatComments[0]=on;else gameOverlay[0]=on;});
-  TextView notice=new KinnectText(activity);notice.setText(I18n.t("Phát toàn màn hình, gồm cả thông báo. Dùng Tạm che khi cần."));notice.setTextSize(11);notice.setTextColor(muted);notice.setPadding(dp(4),dp(6),dp(4),dp(4));gameOptions.addView(notice);body.addView(gameOptions);
+  CheckBox comments=new CheckBox(activity);comments.setText(I18n.t("Bình luận nổi"));comments.setTextColor(ink);final boolean[] chatComments={true},gameOverlay={!Distribution.PLAY&&android.provider.Settings.canDrawOverlays(activity)};comments.setChecked(chatComments[0]);comments.setOnCheckedChangeListener((b,on)->{if(mode.equals("chat")||Distribution.PLAY)chatComments[0]=on;else gameOverlay[0]=on;});
+  TextView notice=new KinnectText(activity);notice.setText(I18n.t(Distribution.PLAY?"Chia sẻ màn hình game qua Android. Bấm Bắt đầu rồi mở game bạn muốn chơi.":"Phát toàn màn hình, gồm cả thông báo. Dùng Tạm che khi cần."));notice.setTextSize(11);notice.setTextColor(muted);notice.setPadding(dp(4),dp(6),dp(4),dp(4));gameOptions.addView(notice);body.addView(gameOptions);
   CheckBox mic=new CheckBox(activity);mic.setText(I18n.t("Micro"));mic.setTextColor(ink);mic.setChecked(true);
   ViewGroup toggles=flowWrap(dp(6),dp(8));
   TextView micToggle=chipToggle(mic,"Micro","mic"),soundToggle=chipToggle(sound,"Tiếng game","volume_2"),commentsToggle=chipToggle(comments,"Bình luận","message_circle");
@@ -167,12 +166,22 @@ final class LiveSetupSheet {
    soundToggle.setVisibility(!isChat?View.VISIBLE:View.GONE);
    flipChip.setVisibility(isChat?View.VISIBLE:View.GONE);
    beautyChip.setVisibility(isChat?View.VISIBLE:View.GONE);
-   commentsToggle.setVisibility(View.VISIBLE);
+   commentsToggle.setVisibility(isChat||!Distribution.PLAY?View.VISIBLE:View.GONE);
    if(commentsToggle.getTag() instanceof Runnable)((Runnable)commentsToggle.getTag()).run();
    if(dialog!=null&&dialog.getWindow()!=null)dialog.getWindow().getDecorView().post(this::syncDialogHeight);
   };
   chat.setOnClickListener(v->{mode="chat";comments.setChecked(chatComments[0]);update.run();});
-  games.setOnClickListener(v->{if(!gameSupported)return;mode="game";comments.setChecked(gameOverlay[0]);update.run();});
+  games.setOnClickListener(v->{
+   if(!gameSupported){
+    Toast.makeText(activity,I18n.t("Thiết bị chưa hỗ trợ phát màn hình game."),Toast.LENGTH_SHORT).show();
+    return;
+   }
+   topic="Chơi game";
+   syncTopics.run();
+   mode="game";
+   comments.setChecked(Distribution.PLAY?chatComments[0]:gameOverlay[0]);
+   update.run();
+  });
   update.run();
   Button start=new KinnectButton(activity);start.setAllCaps(false);start.setStateListAnimator(null);start.setText(I18n.t("Bắt đầu"));start.setTextSize(14);start.setTypeface(ApprovedTypography.font(activity,Typeface.BOLD));start.setGravity(Gravity.CENTER);start.setTextColor(0xffffffff);start.setMinHeight(dpRaw(50));start.setMinimumHeight(dpRaw(50));
   start.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(0x33ffffff),box(liveRed,999,0),null));
@@ -205,11 +214,13 @@ final class LiveSetupSheet {
   start.setOnClickListener(v->{
    if(mode.equals("game")){
     if(!gameSupported){mode="chat";update.run();return;}
-    if(LiveGameLaunch.intent(activity,game)==null){Toast.makeText(activity,I18n.t(game.isEmpty()?"Hãy chọn game trước.":"Không tìm thấy game trên máy. Hãy cài game hoặc chọn game khác."),Toast.LENGTH_LONG).show();return;}
-    LiveGamePass.ensure(activity,()->{
-     if(mode.equals("game")&&LiveGameLaunch.intent(activity,game)==null){Toast.makeText(activity,I18n.t(game.isEmpty()?"Hãy chọn game trước.":"Không tìm thấy game trên máy. Hãy cài game hoặc chọn game khác."),Toast.LENGTH_LONG).show();return;}
-     launchLive.run();
-    });
+    if(game.isEmpty()){
+     Toast.makeText(activity,I18n.t("Hãy chọn game hoặc nhập tên ở mục Game khác."),Toast.LENGTH_SHORT).show();
+     picker=new LiveGamePicker(activity,game,value->{game=value;gameButton.setText(I18n.t(value.isEmpty()?"Chọn game":value));});
+     picker.show();
+     return;
+    }
+    LiveGamePass.ensure(activity,launchLive);
    }else{
     launchLive.run();
    }

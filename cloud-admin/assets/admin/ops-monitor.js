@@ -316,21 +316,28 @@
 
   function typedConfirm(server, actionLabel, note) {
     return new Promise(function (resolve) {
-      if (typeof HTMLDialogElement === 'undefined') {
-        var typed = window.prompt(
-          actionLabel + ' — ' + server.name + '\n\n' + note +
-          '\n\nGõ đúng mã máy chủ "' + server.id + '" để xác nhận:'
-        );
-        resolve(typed === server.id);
-        return;
+      var settled = false;
+      var previousFocus = document.activeElement;
+      var nativeSupported = typeof HTMLDialogElement !== 'undefined';
+      var dialog = mk(nativeSupported ? 'dialog' : 'div');
+      var useNativeModal = nativeSupported && typeof dialog.showModal === 'function';
+      var backdrop = null;
+
+      if (useNativeModal) {
+        dialog.setAttribute('aria-labelledby', 'om-confirm-title');
+        dialog.style.cssText = 'max-width:440px;width:calc(100% - 32px);border:1px solid var(--v2-line,#e4dff0);border-radius:16px;padding:0;background:var(--v2-surface,#fff);color:var(--v2-ink,#1d1729);box-shadow:0 24px 60px rgba(0,0,0,.32);';
+      } else {
+        backdrop = mk('div');
+        backdrop.style.cssText = 'position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:16px;background:rgba(13,10,28,.62);backdrop-filter:blur(6px);';
+        dialog = mk('div');
+        dialog.setAttribute('role', 'alertdialog');
+        dialog.setAttribute('aria-modal', 'true');
+        dialog.setAttribute('aria-labelledby', 'om-confirm-title');
+        dialog.style.cssText = 'max-width:440px;width:100%;border:1px solid var(--v2-line,#e4dff0);border-radius:16px;padding:0;background:var(--v2-surface,#fff);color:var(--v2-ink,#1d1729);box-shadow:0 24px 60px rgba(0,0,0,.32);';
       }
 
-      var dialog = mk('dialog');
-      dialog.setAttribute('aria-labelledby', 'om-confirm-title');
-      dialog.style.cssText = 'max-width:440px;width:calc(100% - 32px);border:1px solid var(--v2-line,#e4dff0);border-radius:14px;padding:0;background:var(--v2-surface,#fff);color:var(--v2-ink,#1d1729);';
-
       var form = mk('form');
-      form.method = 'dialog';
+      if (useNativeModal) form.method = 'dialog';
       form.style.cssText = 'display:grid;gap:12px;padding:20px;';
 
       var title = mk('h4', null, actionLabel + ' — ' + server.name);
@@ -352,19 +359,19 @@
       input.autocomplete = 'off';
       input.spellcheck = false;
       input.setAttribute('aria-label', 'Mã máy chủ để xác nhận');
-      input.style.cssText = 'width:100%;padding:10px 12px;font-size:14px;border:1.5px solid var(--v2-line-strong,#9a8fb0);border-radius:8px;background:var(--v2-surface,#fff);color:inherit;font-family:ui-monospace,Consolas,monospace;';
+      input.style.cssText = 'width:100%;min-height:44px;padding:10px 12px;font-size:14px;border:1.5px solid var(--v2-line-strong,#9a8fb0);border-radius:10px;background:var(--v2-surface,#fff);color:inherit;font-family:ui-monospace,Consolas,monospace;';
 
       var actions = mk('div');
       actions.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;margin-top:4px;';
 
       var cancel = mk('button', null, 'Huỷ');
       cancel.type = 'button';
-      cancel.style.cssText = 'min-height:42px;padding:9px 16px;border-radius:8px;border:1.5px solid var(--v2-line-strong,#9a8fb0);background:transparent;color:inherit;font-weight:650;font-size:13px;cursor:pointer;';
+      cancel.style.cssText = 'min-height:44px;padding:9px 16px;border-radius:10px;border:1.5px solid var(--v2-line-strong,#9a8fb0);background:transparent;color:inherit;font-weight:650;font-size:13px;cursor:pointer;';
 
       var confirm = mk('button', null, 'Xác nhận');
       confirm.type = 'button';
       confirm.disabled = true;
-      confirm.style.cssText = 'min-height:42px;padding:9px 16px;border-radius:8px;border:1.5px solid #a32020;background:#a32020;color:#fff;font-weight:700;font-size:13px;cursor:pointer;opacity:.45;';
+      confirm.style.cssText = 'min-height:44px;padding:9px 16px;border-radius:10px;border:1.5px solid #a32020;background:#a32020;color:#fff;font-weight:700;font-size:13px;cursor:not-allowed;opacity:.45;';
 
       function sync() {
         var ok = input.value.trim() === server.id;
@@ -373,21 +380,62 @@
         confirm.style.cursor = ok ? 'pointer' : 'not-allowed';
       }
 
-      input.addEventListener('input', sync);
-      cancel.addEventListener('click', function () { dialog.close('cancel'); });
-      confirm.addEventListener('click', function () { if (!confirm.disabled) dialog.close('ok'); });
+      function finish(accepted) {
+        if (settled) return;
+        settled = true;
+        document.removeEventListener('keydown', onKeyDown, true);
+        var host = backdrop || dialog;
+        if (host.parentNode) host.parentNode.removeChild(host);
+        if (previousFocus && typeof previousFocus.focus === 'function') {
+          try { previousFocus.focus(); } catch (e) {}
+        }
+        resolve(!!accepted);
+      }
 
-      dialog.addEventListener('close', function () {
-        var accepted = dialog.returnValue === 'ok';
-        if (dialog.parentNode) dialog.parentNode.removeChild(dialog);
-        resolve(accepted);
+      function closeModal(accepted) {
+        if (useNativeModal && dialog.open) {
+          dialog.close(accepted ? 'ok' : 'cancel');
+        } else {
+          finish(accepted);
+        }
+      }
+
+      function onKeyDown(ev) {
+        if (ev.key === 'Escape' && !useNativeModal) {
+          ev.preventDefault();
+          finish(false);
+        }
+      }
+
+      input.addEventListener('input', sync);
+      form.addEventListener('submit', function (ev) {
+        ev.preventDefault();
+        if (!confirm.disabled) closeModal(true);
       });
+      cancel.addEventListener('click', function () { closeModal(false); });
+      confirm.addEventListener('click', function () { if (!confirm.disabled) closeModal(true); });
+
+      if (useNativeModal) {
+        dialog.addEventListener('close', function () {
+          finish(dialog.returnValue === 'ok');
+        });
+      } else if (backdrop) {
+        backdrop.addEventListener('click', function (ev) {
+          if (ev.target === backdrop) finish(false);
+        });
+        document.addEventListener('keydown', onKeyDown, true);
+      }
 
       actions.append(cancel, confirm);
       form.append(title, body, hint, input, actions);
       dialog.append(form);
-      document.body.append(dialog);
-      dialog.showModal();
+      if (useNativeModal) {
+        document.body.append(dialog);
+        dialog.showModal();
+      } else {
+        backdrop.append(dialog);
+        document.body.append(backdrop);
+      }
       setTimeout(function () { try { input.focus(); } catch (e) {} }, 30);
     });
   }

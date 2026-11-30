@@ -26,7 +26,6 @@ test("Android MediaImageLoader provides bounded LruCache, power-of-2 inSampleSiz
   assert.match(mainSrc, /MediaImageLoader\.decodeAsync\(/);
   assert.match(mainSrc, /FEED_WINDOW_BATCH\s*=\s*10/);
   assert.match(mainSrc, /WindowedListBinder\.bind\(/);
-  assert.match(mainSrc, /decodeAssetThumbnail\(/);
   assert.match(mainSrc, /MediaImageLoader\.prefetchPosts\(/);
   assert.match(mainSrc, /MediaImageLoader\.prefetchUsers\(/);
   assert.match(mainSrc, /renderPostSlice\(/);

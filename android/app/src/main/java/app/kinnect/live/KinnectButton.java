@@ -4,6 +4,7 @@ final class KinnectButton extends Button {
  KinnectButton(Context c){
   super(c);
   setTypeface(ApprovedTypography.font(c,Typeface.BOLD));
+  setTextSize(WebDesign.LABEL);
   // M3 chuẩn chiều cao nút bấm
   int min = UiMetrics.dpRaw(c, 48);
   setMinHeight(min);

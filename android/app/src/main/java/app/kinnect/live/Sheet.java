@@ -36,6 +36,20 @@ final class Sheet {
 
   static boolean hasOpenSheet() { return activeSheetCount > 0; }
 
+  static ViewGroup topDecor(android.app.Activity act) {
+    if (act == null) return null;
+    java.util.Set<Dialog> open = activitySheets.get(act);
+    if (open == null || open.isEmpty()) return null;
+    Dialog top = null;
+    for (Dialog d : open) {
+      if (d != null && d.isShowing() && d.getWindow() != null
+          && d.getWindow().getDecorView() instanceof ViewGroup) {
+        top = d;
+      }
+    }
+    return top != null ? (ViewGroup) top.getWindow().getDecorView() : null;
+  }
+
   private static void trackForActivity(android.app.Activity act, Dialog dialog) {
     if (act == null || dialog == null) return;
     if (!lifecycleRegistered && act.getApplication() != null) {
@@ -119,7 +133,6 @@ final class Sheet {
     TextView t = new KinnectText(context);
     t.setText(s);
     t.setTextSize(size);
-    t.setIncludeFontPadding(false);
     t.setTextColor(color);
     t.setTypeface(ApprovedTypography.font(context, bold ? Typeface.BOLD : Typeface.NORMAL));
     return t;
@@ -146,7 +159,7 @@ final class Sheet {
     gp.bottomMargin = dp(22);
     box.addView(grip, gp);
     if (title != null && title.length() > 0) {
-      TextView t = text(title, 22, ink, false); // M3 Title is often regular/medium, not strictly bold, and larger
+      TextView t = text(title, WebDesign.TITLE, ink, false); // M3 Title is often regular/medium, compact sizing
       t.setTag("sheet:title");
       t.setLetterSpacing(-0.01f);
       t.setPadding(0, dp(2), 0, dp(12));
@@ -154,7 +167,7 @@ final class Sheet {
     }
     if (message != null) {
       boolean standalone = title == null || title.length() == 0;
-      TextView m = text(message, standalone ? 16 : 14, standalone ? ink : muted, standalone);
+      TextView m = text(message, standalone ? 15 : WebDesign.BODY, standalone ? ink : muted, standalone);
       if (standalone) m.setTag("sheet:title");
       m.setPadding(0, standalone ? dp(2) : 0, 0, dp(20));
       m.setLineSpacing(0, 1.38f);
@@ -167,7 +180,6 @@ final class Sheet {
         if (c instanceof EditText) styleInputIfUnstyled((EditText) c);
       }
       if (view.getParent() != null) ((ViewGroup) view.getParent()).removeView(view);
-      if (!(view instanceof EditText)) view.setPadding(0, view.getPaddingTop(), 0, view.getPaddingBottom());
       box.addView(view);
     }
     if (items != null) {
@@ -181,9 +193,10 @@ final class Sheet {
         row.setMinimumHeight(dp(56));
         row.setBackground(new android.graphics.drawable.RippleDrawable(
           android.content.res.ColorStateList.valueOf((accent & 0x00ffffff) | 0x22000000),
-          round(bg, 99), // M3 list items in dialogs sometimes are pill-shaped or rounded
-          round(0xff000000, 99)
+          round(bg, 14),
+          round(0xff000000, 14)
         ));
+        UiMotion.attachTactile(row, 0.98f, true);
         String label = String.valueOf(items[i]);
         boolean danger = isDangerLabel(label);
         if (checked != null) {
@@ -206,7 +219,7 @@ final class Sheet {
             if (onItem != null) onItem.onClick(dialog, index);
           });
         }
-        TextView t = text(label, 15, danger ? dangerColor : ink, false);
+        TextView t = text(label, WebDesign.BODY, danger ? dangerColor : ink, false);
         if (checked == null || itemIcons != null || itemIcon != null) {
           String glyph = itemIcons != null && i < itemIcons.length ? itemIcons[i] : itemIcon != null ? itemIcon : "circle_check";
           int iconId = WebIcons.resolve(context, glyph);
@@ -315,7 +328,10 @@ final class Sheet {
       w.setBackgroundDrawable(new ColorDrawable(0));
       w.setGravity(Gravity.BOTTOM);
       w.setDimAmount(0.48f);
-      w.setWindowAnimations(android.R.style.Animation_InputMethod);
+      int sheetAnimStyle = context.getResources().getIdentifier("Kinnect.SheetAnimation", "style", context.getPackageName());
+      w.setWindowAnimations(UiMotion.enabled(context)
+          ? (sheetAnimStyle != 0 ? sheetAnimStyle : android.R.style.Animation_InputMethod)
+          : 0);
       w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
     }
     try {
@@ -426,9 +442,10 @@ final class Sheet {
     b.setMinimumWidth(min);
     b.setGravity(Gravity.CENTER);
     b.setPadding(dp(14), dp(10), dp(14), dp(10));
-    b.setTextSize(14);
+    b.setTextSize(WebDesign.LABEL);
     b.setTypeface(ApprovedTypography.font(context, Typeface.BOLD));
     b.setStateListAnimator(null);
+    UiMotion.attachTactile(b, 0.97f, true);
     android.content.res.ColorStateList ripple = android.content.res.ColorStateList.valueOf(primary ? 0x33ffffff : ((accent & 0x00ffffff) | 0x22000000));
     boolean danger = isDangerLabel(label);
     if (primary) {

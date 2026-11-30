@@ -24,7 +24,7 @@ import java.util.concurrent.*;
  */
 public final class MediaEditActivity extends Activity implements Choreographer.FrameCallback, TimelineView.Host {
   private static final int PICK_MUSIC = 10, SAVE = 11, PICK_CLIPS = 20, PICK_IMAGE = 21, MIC = 30;
-  private static final int BG = 0xff0a0a0c, PANEL = 0xff141418, CARD = 0xff222228, ACCENT = 0xff8b5cf6, INK = 0xfff5f3ff, MUTED = 0xffa7a2b8;
+  private static final int BG = 0xff0d0a1c, PANEL = 0xff1a1430, CARD = 0xff261f45, ACCENT = 0xff8b5cf6, INK = 0xfff5f3ff, MUTED = 0xffb1aabd;
 
   private final ExecutorService worker = Executors.newSingleThreadExecutor(), loader = Executors.newSingleThreadExecutor(), faces = Executors.newSingleThreadExecutor();
   private EditorProject project = new EditorProject();
@@ -49,7 +49,7 @@ public final class MediaEditActivity extends Activity implements Choreographer.F
   private TextView timeText, hint, qualityChip; private ImageView playButton, keyButton, undoButton, redoButton;
   private LinearLayout tools, sheet, sheetBody; private TextView sheetTitle; private HorizontalScrollView toolScroll;
   private FrameLayout exportCover; private TextView exportText; private ProgressBar exportBar;
-  private final Runnable hideHint = () -> { if (hint != null) hint.animate().alpha(0).setDuration(250); };
+  private final Runnable hideHint = () -> { if (hint != null) { if (UiMotion.enabled(this)) hint.animate().alpha(0).setDuration(250); else hint.setAlpha(0f); } };
 
   /** Two hidden decoders so the next clip is ready before a cut and both can play during a transition. */
   private final class Deck {
@@ -73,7 +73,7 @@ public final class MediaEditActivity extends Activity implements Choreographer.F
   @Override public void onCreate(Bundle state) {
     super.onCreate(state);
     NativeApi.shared.initialize(this, ServerConfig.DEFAULT_ORIGIN);
-    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); getWindow().setStatusBarColor(BG); getWindow().setNavigationBarColor(BG);
+    getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); UiMetrics.styleSystemBars(this, BG, BG, false);
     build();
     String extraVid = getIntent().getStringExtra(StudioActivity.EXTRA_VIDEO);
     String extraImg = getIntent().getStringExtra(StudioActivity.EXTRA_IMAGE);
@@ -207,17 +207,24 @@ public final class MediaEditActivity extends Activity implements Choreographer.F
     root.requestApplyInsets();
 
     LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(dp(4), 0, dp(10), 0);
-    top.addView(iconButton("close",I18n.t("Thoát"),this::requestExit),new LinearLayout.LayoutParams(dp(46),dp(46)));
+    ImageView closeBtn = iconButton("close", I18n.t("Thoát"), this::requestExit);
+    closeBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(46)));
+    top.addView(UiMetrics.wrapMinTouchTarget(this, closeBtn, 48));
     top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
     qualityChip = label("1080p", 13, INK); qualityChip.setTypeface(Typeface.DEFAULT_BOLD); qualityChip.setGravity(Gravity.CENTER); qualityChip.setPadding(dp(12), 0, dp(12), 0);
     qualityChip.setCompoundDrawablesRelative(null, null, small(editorIcon("chevron_down", MUTED), 14), null); qualityChip.setCompoundDrawablePadding(dp(4));
     qualityChip.setBackground(rounded(CARD, 16)); qualityChip.setOnClickListener(v -> { if (!busy) qualitySheet(); });
-    top.addView(qualityChip, new LinearLayout.LayoutParams(-2, dp(32)));
-    top.addView(iconButton("save", I18n.t("Lưu về máy"), () -> export(true)), new LinearLayout.LayoutParams(dp(46), dp(46)));
+    qualityChip.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(32)));
+    top.addView(UiMetrics.wrapMinTouchTarget(this, qualityChip, 48));
+    ImageView saveBtn = iconButton("save", I18n.t("Lưu về máy"), () -> export(true));
+    saveBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(46), dp(46)));
+    top.addView(UiMetrics.wrapMinTouchTarget(this, saveBtn, 48));
     TextView post = label(I18n.t("Đăng"), 14, Color.WHITE); post.setTypeface(Typeface.DEFAULT_BOLD); post.setGravity(Gravity.CENTER); post.setPadding(dp(16), 0, dp(16), 0);
     post.setBackground(new RippleDrawable(ColorStateList.valueOf(0x44ffffff), rounded(ACCENT, 17), null)); post.setOnClickListener(v -> { if (!busy) export(false); });
-    LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, dp(34)); pp.leftMargin = dp(4); top.addView(post, pp);
-    root.addView(top, new LinearLayout.LayoutParams(-1, dp(52)));
+    post.setLayoutParams(new LinearLayout.LayoutParams(-2, dp(34)));
+    FrameLayout postWrap = UiMetrics.wrapMinTouchTarget(this, post, 48);
+    LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, -2); pp.leftMargin = dp(4); top.addView(postWrap, pp);
+    root.addView(top, new LinearLayout.LayoutParams(-1, Math.max(dp(52), UiMetrics.dpRaw(this, 52))));
 
     stage = new FrameLayout(this); stage.setBackground(rounded(0xff050408, 18)); stage.setClipToOutline(true);
     LinearLayout.LayoutParams stageLp = new LinearLayout.LayoutParams(-1, 0, 1); stageLp.leftMargin = stageLp.rightMargin = dp(8);
@@ -234,28 +241,53 @@ public final class MediaEditActivity extends Activity implements Choreographer.F
     preview.setOnTouchListener(this::previewTouch);
     hint = label("", 12, Color.WHITE); hint.setPadding(dp(12), dp(6), dp(12), dp(6)); hint.setBackground(rounded(0xcc000000, 14)); hint.setAlpha(0);
     FrameLayout.LayoutParams hp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL); hp.topMargin = dp(10); stage.addView(hint, hp);
-    exportCover = new FrameLayout(this); exportCover.setBackgroundColor(0xcc0f0d15); exportCover.setVisibility(View.GONE); exportCover.setClickable(true);
+    exportCover = new FrameLayout(this); exportCover.setBackgroundColor(0xcc0d0a1c); exportCover.setVisibility(View.GONE); exportCover.setClickable(true);
     LinearLayout ex = new LinearLayout(this); ex.setOrientation(LinearLayout.VERTICAL); ex.setGravity(Gravity.CENTER);
-    exportText = label(I18n.t("Đang xuất…"), 15, INK); exportText.setTypeface(Typeface.DEFAULT_BOLD); exportText.setGravity(Gravity.CENTER); ex.addView(exportText);
+    exportText = KinnectText.tabular(label(I18n.t("Đang xuất…"), 15, INK)); exportText.setTypeface(ApprovedTypography.font(this, Typeface.BOLD)); exportText.setGravity(Gravity.CENTER); ex.addView(exportText);
     exportBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal); exportBar.setMax(100); exportBar.setProgressTintList(ColorStateList.valueOf(ACCENT));
     LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(220), dp(10)); bp.topMargin = dp(12); ex.addView(exportBar, bp);
     TextView keep = label(I18n.t("Giữ màn hình mở cho đến khi xong"), 12, MUTED); keep.setPadding(0, dp(10), 0, dp(14)); ex.addView(keep);
     TextView cancel = label(I18n.t("Hủy"), 14, INK); cancel.setGravity(Gravity.CENTER); cancel.setBackground(rounded(CARD, 18)); cancel.setOnClickListener(v -> cancelExport(I18n.t("Đã hủy xuất.")));
-    ex.addView(cancel, new LinearLayout.LayoutParams(dp(110), dp(38)));
+    ex.addView(cancel, new LinearLayout.LayoutParams(dp(110), UiMetrics.dpRaw(this, 48))); UiMetrics.enforceMinTouchTarget(cancel, 48);
     exportCover.addView(ex, new FrameLayout.LayoutParams(-1, -1)); stage.addView(exportCover, new FrameLayout.LayoutParams(-1, -1));
 
     LinearLayout controls = new LinearLayout(this); controls.setGravity(Gravity.CENTER_VERTICAL); controls.setPadding(dp(12), 0, dp(6), 0);
-    timeText = label("00:00 / 00:00", 12, INK); timeText.setTypeface(Typeface.MONOSPACE); controls.addView(timeText, new LinearLayout.LayoutParams(0, -2, 1));
-    playButton = iconButton("play", I18n.t("Phát hoặc tạm dừng"), this::togglePlay); controls.addView(playButton, new LinearLayout.LayoutParams(dp(44), dp(44)));
+    timeText = KinnectText.tabular(label("00:00 / 00:00", 12, INK)); timeText.setTypeface(ApprovedTypography.medium(this)); controls.addView(timeText, new LinearLayout.LayoutParams(0, -2, 1));
+    playButton = iconButton("play", I18n.t("Phát hoặc tạm dừng"), this::togglePlay);
+    playButton.setLayoutParams(new LinearLayout.LayoutParams(dp(44), dp(44)));
+    controls.addView(UiMetrics.wrapMinTouchTarget(this, playButton, 48));
     LinearLayout right = new LinearLayout(this); right.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-    keyButton = iconButton("keyframe", I18n.t("Thêm hoặc xóa khung hình chính"), this::toggleKey); right.addView(keyButton, new LinearLayout.LayoutParams(dp(40), dp(40)));
-    undoButton = iconButton("undo", I18n.t("Hoàn tác"), () -> history(false)); right.addView(undoButton, new LinearLayout.LayoutParams(dp(40), dp(40)));
-    redoButton = iconButton("redo", I18n.t("Làm lại"), () -> history(true)); right.addView(redoButton, new LinearLayout.LayoutParams(dp(40), dp(40)));
-    ImageView compare = iconButton("compare", I18n.t("Giữ để xem bản gốc"), () -> {});
-    compare.setOnTouchListener((v, e) -> { boolean down = e.getActionMasked() == MotionEvent.ACTION_DOWN || e.getActionMasked() == MotionEvent.ACTION_MOVE; for (EditorProject.Clip c : project.clips) c.fx.compare = down && !busy; if (e.getActionMasked() == MotionEvent.ACTION_UP) v.performClick(); return true; });
-    right.addView(compare, new LinearLayout.LayoutParams(dp(40), dp(40)));
+    keyButton = iconButton("keyframe", I18n.t("Thêm hoặc xóa khung hình chính"), this::toggleKey);
+    keyButton.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+    right.addView(UiMetrics.wrapMinTouchTarget(this, keyButton, 48));
+    undoButton = iconButton("undo", I18n.t("Hoàn tác"), () -> history(false));
+    undoButton.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+    right.addView(UiMetrics.wrapMinTouchTarget(this, undoButton, 48));
+    redoButton = iconButton("redo", I18n.t("Làm lại"), () -> history(true));
+    redoButton.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+    right.addView(UiMetrics.wrapMinTouchTarget(this, redoButton, 48));
+    final boolean[] compareToggled = { false };
+    ImageView compare = iconButton("compare", I18n.t("Giữ hoặc chạm để xem bản gốc"), () -> {
+      compareToggled[0] = !compareToggled[0] && !busy;
+      for (EditorProject.Clip c : project.clips) c.fx.compare = compareToggled[0];
+    });
+    compare.setOnTouchListener((v, e) -> {
+      int m = e.getActionMasked();
+      if (m == MotionEvent.ACTION_DOWN) {
+        if (!compareToggled[0]) { for (EditorProject.Clip c : project.clips) c.fx.compare = !busy; }
+      } else if (m == MotionEvent.ACTION_UP) {
+        long held = e.getEventTime() - e.getDownTime();
+        if (held < 220) v.performClick();
+        else { compareToggled[0] = false; for (EditorProject.Clip c : project.clips) c.fx.compare = false; }
+      } else if (m == MotionEvent.ACTION_CANCEL) {
+        for (EditorProject.Clip c : project.clips) c.fx.compare = compareToggled[0];
+      }
+      return true;
+    });
+    compare.setLayoutParams(new LinearLayout.LayoutParams(dp(40), dp(40)));
+    right.addView(UiMetrics.wrapMinTouchTarget(this, compare, 48));
     controls.addView(right, new LinearLayout.LayoutParams(0, -2, 1));
-    root.addView(controls, new LinearLayout.LayoutParams(-1, dp(46)));
+    root.addView(controls, new LinearLayout.LayoutParams(-1, Math.max(dp(48), UiMetrics.dpRaw(this, 48))));
 
     timeline = new TimelineView(this, this);
     ScrollView lanes = new ScrollView(this); lanes.setVerticalScrollBarEnabled(false); lanes.setBackgroundColor(0xff15121d); lanes.addView(timeline, new FrameLayout.LayoutParams(-1, -2));
@@ -731,7 +763,7 @@ public final class MediaEditActivity extends Activity implements Choreographer.F
 
   private void voiceSheet() {
     LinearLayout box = openSheet(I18n.t("Ghi âm lồng tiếng")); box.setGravity(Gravity.CENTER_HORIZONTAL);
-    micTimer = label(I18n.t("Bấm để ghi âm từ ") + TimelineView.clock(playhead), 13, MUTED); micTimer.setGravity(Gravity.CENTER); micTimer.setPadding(0, dp(12), 0, dp(14)); box.addView(micTimer, new LinearLayout.LayoutParams(-1, -2));
+    micTimer = KinnectText.tabular(label(I18n.t("Bấm để ghi âm từ ") + TimelineView.clock(playhead), 13, MUTED)); micTimer.setGravity(Gravity.CENTER); micTimer.setPadding(0, dp(12), 0, dp(14)); box.addView(micTimer, new LinearLayout.LayoutParams(-1, -2));
     FrameLayout ring = new FrameLayout(this); GradientDrawable outer = new GradientDrawable(); outer.setShape(GradientDrawable.OVAL); outer.setStroke(dp(3), Color.WHITE); ring.setBackground(outer);
     View dot = new View(this); GradientDrawable inner = new GradientDrawable(); inner.setShape(GradientDrawable.OVAL); inner.setColor(0xffff3b55); dot.setBackground(inner);
     ring.addView(dot, new FrameLayout.LayoutParams(dp(54), dp(54), Gravity.CENTER)); micButton = dot; ring.setContentDescription(I18n.t("Bắt đầu hoặc dừng ghi âm"));

@@ -3,16 +3,68 @@ plugins {
  id 'com.google.gms.google-services' version '4.4.2'
 }
 def repo = rootDir.toPath().resolve('../..').normalize().toFile()
-layout.buildDirectory = file("${repo}/android/build/play-fcm-b142")
+layout.buildDirectory = file(System.getProperty('kinnect.buildDir') ?: "${repo}/android/build/play-fcm-b154")
+def mainManifestFile = file("${repo}/android/app/src/main/AndroidManifest.xml")
+def directManifestDir = file("${repo}/android/build/direct-gradle")
+def directManifestFile = new File(directManifestDir, 'AndroidManifest.xml')
+if (mainManifestFile.exists()) {
+ directManifestDir.mkdirs()
+ def directXml = mainManifestFile.getText('UTF-8')
+  .replaceFirst(/\s+package="[^"]*"/, '')
+  .replaceFirst(/\s+android:extractNativeLibs="[^"]*"/, '')
+ if (!directManifestFile.exists() || directManifestFile.getText('UTF-8') != directXml) {
+  directManifestFile.setText(directXml, 'UTF-8')
+ }
+}
+def playManifestDir = file("${repo}/android/build/play-gradle")
+def playManifestFile = new File(playManifestDir, 'AndroidManifest.xml')
+if (!playManifestFile.exists()) {
+ playManifestDir.mkdirs()
+ playManifestFile.setText('<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application/></manifest>', 'UTF-8')
+}
+def playFcmManifestFile = new File(playManifestDir, 'PlayFcmManifest.xml')
+def playFcmXml = '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application><service android:name=".KinnectFirebaseMessagingService" android:exported="false"><intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter></service></application></manifest>'
+if (!playFcmManifestFile.exists() || playFcmManifestFile.getText('UTF-8') != playFcmXml) {
+ playManifestDir.mkdirs()
+ playFcmManifestFile.setText(playFcmXml, 'UTF-8')
+}
+def playMainJavaDir = file("${repo}/android/build/play-main-java")
+def srcMainJavaDir = file("${repo}/android/app/src/main/java")
+if (srcMainJavaDir.exists()) {
+ def excludedPlayFiles = ['Distribution.java', 'LiveGameLaunch.java', 'GameCommentOverlay.java', 'KinnectFirebaseMessagingService.java'] as Set
+ def keepRelPaths = new HashSet<String>()
+ srcMainJavaDir.eachFileRecurse { f ->
+  if (f.isFile()) {
+   def rel = srcMainJavaDir.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+   if (f.name.startsWith('ApkUpdate') || (rel.startsWith('app/kinnect/live/') && (f.name in excludedPlayFiles))) {
+    return
+   }
+   keepRelPaths.add(rel)
+   def dest = new File(playMainJavaDir, rel)
+   dest.parentFile.mkdirs()
+   if (!dest.exists() || dest.length() != f.length() || dest.lastModified() < f.lastModified()) {
+    dest.bytes = f.bytes
+   }
+  }
+ }
+ if (playMainJavaDir.exists()) {
+  playMainJavaDir.eachFileRecurse { f ->
+   if (f.isFile()) {
+    def rel = playMainJavaDir.toPath().relativize(f.toPath()).toString().replace('\\', '/')
+    if (!keepRelPaths.contains(rel)) f.delete()
+   }
+  }
+ }
+}
 android {
  namespace 'app.kinnect.live'
  compileSdk 36
  buildToolsVersion '36.0.0'
- defaultConfig { applicationId 'app.kinnect.live'; minSdk 26; targetSdk 36; versionCode 142; versionName '1.2.29' }
+ defaultConfig { applicationId 'app.kinnect.live'; minSdk 26; targetSdk 36; versionCode 154; versionName '1.2.41' }
  signingConfigs {
   debug { storeFile file("${repo}/android/debug.keystore"); storePassword 'android'; keyAlias 'androiddebugkey'; keyPassword 'android' }
   release {
-   storeFile file(System.getenv('KINNECT_PLAY_KEYSTORE') ?: 'D:/Kinnect-Server/data/play-signing/upload.jks')
+   storeFile file(System.getenv('KINNECT_PLAY_KEYSTORE') ?: 'D:/Kinnect-Vault/data/play-signing/upload.jks')
    storePassword System.getenv('KINNECT_PLAY_PASS') ?: 'android'
    keyAlias 'kinnect-upload'
    keyPassword System.getenv('KINNECT_PLAY_PASS') ?: 'android'
@@ -38,13 +90,8 @@ android {
    jniLibs.srcDirs = ["${repo}/work/android-tools/deps/webrtc/jni"]
   }
   play {
-   java.srcDirs = ["${repo}/android/app/src/main/java", "${repo}/android/app/src/play/java"]
-   java.exclude { details -> details.file.absolutePath.replace('\\', '/').contains('/src/main/java/') && details.file.name.startsWith('ApkUpdate') }
-   java.exclude { details -> details.file.absolutePath.replace('\\', '/').endsWith('/src/main/java/app/kinnect/live/Distribution.java') }
-   java.exclude { details ->
-    def p = details.file.absolutePath.replace('\\', '/')
-    p.contains('/src/main/java/app/kinnect/live/') && (details.file.name in ['LiveGameService.java', 'LiveGamePicker.java', 'LiveGameLaunch.java', 'GameCommentOverlay.java'])
-   }
+   manifest.srcFile "${repo}/android/build/play-gradle/PlayFcmManifest.xml"
+   java.srcDirs = ["${repo}/android/build/play-main-java", "${repo}/android/app/src/play/java"]
   }
   direct {
    manifest.srcFile "${repo}/android/build/direct-gradle/AndroidManifest.xml"
@@ -56,7 +103,8 @@ android {
 }
 dependencies {
  implementation files("${repo}/work/android-tools/deps/webrtc/classes.jar")
+ implementation 'androidx.fragment:fragment:1.8.6'
  implementation 'com.squareup.okhttp3:okhttp:4.12.0'
  playImplementation 'com.android.billingclient:billing:9.1.0'
- implementation 'com.google.firebase:firebase-messaging:24.1.0'
+ playImplementation 'com.google.firebase:firebase-messaging:24.1.0'
 }

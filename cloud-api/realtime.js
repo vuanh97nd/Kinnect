@@ -43,5 +43,6 @@ export class UserEvents {
  }
 }
 export async function invalidateUsers(env,userIds){
+ if(!env?.USER_EVENTS)return [];
  return Promise.allSettled([...new Set(userIds)].map(userId=>env.USER_EVENTS.get(env.USER_EVENTS.idFromName(userId)).fetch('https://events/notify',{method:'POST'})));
 }
