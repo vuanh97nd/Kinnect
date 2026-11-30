@@ -150,6 +150,7 @@ export function parseCliArgs(argv) {
     if (flag === '--key') opts.keyPath = next();
     else if (flag === '--package') opts.packageName = next();
     else if (flag === '--aab') opts.aabPath = next();
+    else if (flag === '--version-code') opts.versionCode = Number(next());
     else if (flag === '--track') opts.track = next();
     else if (flag === '--status') opts.status = next();
     else if (flag === '--name') opts.releaseName = next();
@@ -286,6 +287,57 @@ export async function runStatus(client, account, packageName) {
   }
 }
 
+async function applyTrackAndCommit(client, edit, opts, versionCode, releaseName, extra = {}) {
+  const trackPayload = buildTrackBody({
+    track: opts.track,
+    versionCode,
+    status: opts.status,
+    releaseName,
+    notesVi: opts.notesVi,
+    notesEn: opts.notesEn,
+    userFraction: opts.userFraction,
+  });
+  const updatedTrack = await client.updateTrack(edit.id, opts.track, trackPayload);
+  await client.validateEdit(edit.id);
+  if (opts.dryRun) {
+    return {
+      ok: true,
+      dryRun: true,
+      packageName: opts.packageName,
+      track: opts.track,
+      ...extra,
+      updatedTrack,
+    };
+  }
+  let changesNotSentForReview = Boolean(opts.changesNotSentForReview);
+  let commitRes;
+  try {
+    commitRes = await client.commitEdit(edit.id, { changesNotSentForReview });
+  } catch (err) {
+    if (
+      !changesNotSentForReview &&
+      opts.allowReviewHoldFallback &&
+      err.status === 400 &&
+      String(err.message || '').includes('changesNotSentForReview')
+    ) {
+      changesNotSentForReview = true;
+      commitRes = await client.commitEdit(edit.id, { changesNotSentForReview: true });
+    } else {
+      throw err;
+    }
+  }
+  return {
+    ok: true,
+    dryRun: false,
+    packageName: opts.packageName,
+    track: opts.track,
+    ...extra,
+    updatedTrack,
+    changesNotSentForReview,
+    committedEditId: commitRes?.id || edit.id,
+  };
+}
+
 export async function runUpload(client, opts) {
   if (!opts.aabPath) throw new Error('Missing --aab <path> for upload.');
   const aabFile = resolve(opts.aabPath);
@@ -298,58 +350,41 @@ export async function runUpload(client, opts) {
   let committed = false;
   try {
     const bundle = await client.uploadBundle(edit.id, aabBytes);
-    const trackPayload = buildTrackBody({
-      track: opts.track,
-      versionCode: bundle.versionCode,
-      status: opts.status,
-      releaseName: opts.releaseName || basename(aabFile),
-      notesVi: opts.notesVi,
-      notesEn: opts.notesEn,
-      userFraction: opts.userFraction,
-    });
-    const updatedTrack = await client.updateTrack(edit.id, opts.track, trackPayload);
-    await client.validateEdit(edit.id);
-    if (opts.dryRun) {
-      return {
-        ok: true,
-        dryRun: true,
-        packageName: opts.packageName,
-        aab: aabFile,
-        sizeBytes: info.size,
-        uploadedBundle: bundle,
-        updatedTrack,
-      };
+    const out = await applyTrackAndCommit(
+      client,
+      edit,
+      opts,
+      bundle.versionCode,
+      opts.releaseName || basename(aabFile),
+      { aab: aabFile, sizeBytes: info.size, uploadedBundle: bundle },
+    );
+    committed = !opts.dryRun;
+    return out;
+  } finally {
+    if (!committed) {
+      await client.deleteEdit(edit.id).catch(() => {});
     }
-    let changesNotSentForReview = Boolean(opts.changesNotSentForReview);
-    let commitRes;
-    try {
-      commitRes = await client.commitEdit(edit.id, { changesNotSentForReview });
-    } catch (err) {
-      if (
-        !changesNotSentForReview &&
-        opts.allowReviewHoldFallback &&
-        err.status === 400 &&
-        String(err.message || '').includes('changesNotSentForReview')
-      ) {
-        changesNotSentForReview = true;
-        commitRes = await client.commitEdit(edit.id, { changesNotSentForReview: true });
-      } else {
-        throw err;
-      }
-    }
-    committed = true;
-    return {
-      ok: true,
-      dryRun: false,
-      packageName: opts.packageName,
-      track: opts.track,
-      aab: aabFile,
-      sizeBytes: info.size,
-      uploadedBundle: bundle,
-      updatedTrack,
-      changesNotSentForReview,
-      committedEditId: commitRes?.id || edit.id,
-    };
+  }
+}
+
+export async function runPromote(client, opts) {
+  const codeNum = Number(opts.versionCode);
+  if (!Number.isInteger(codeNum) || codeNum <= 0) {
+    throw new Error('Missing or invalid --version-code <n> for promote.');
+  }
+  const edit = await client.openEdit();
+  let committed = false;
+  try {
+    const out = await applyTrackAndCommit(
+      client,
+      edit,
+      opts,
+      codeNum,
+      opts.releaseName || String(codeNum),
+      { versionCode: codeNum },
+    );
+    committed = !opts.dryRun;
+    return out;
   } finally {
     if (!committed) {
       await client.deleteEdit(edit.id).catch(() => {});
@@ -362,6 +397,7 @@ function usage() {
     'Usage:',
     '  node scripts/play-console-api.mjs status [--key <service-account.json>] [--package app.kinnect.live]',
     '  node scripts/play-console-api.mjs upload --aab <file.aab> [--track production] [--status completed] [--name "..."] [--notes "..."] [--notes-en "..."] [--changes-not-sent-for-review] [--allow-review-hold-fallback] [--dry-run]',
+    '  node scripts/play-console-api.mjs promote --version-code <n> [--track production] [--status completed] [--name "..."] [--notes "..."] [--notes-en "..."] [--changes-not-sent-for-review] [--allow-review-hold-fallback] [--dry-run]',
   ].join('\n');
 }
 
@@ -380,6 +416,8 @@ async function main() {
     result = await runStatus(client, account, opts.packageName);
   } else if (opts.command === 'upload') {
     result = await runUpload(client, opts);
+  } else if (opts.command === 'promote') {
+    result = await runPromote(client, opts);
   } else {
     throw new Error(`Unsupported command "${opts.command}".\n${usage()}`);
   }

@@ -13,6 +13,7 @@ import {
   parseCliArgs,
   parseServiceAccount,
   resolveKeyPath,
+  runPromote,
   runStatus,
   runUpload,
 } from '../scripts/play-console-api.mjs';
@@ -185,4 +186,39 @@ test('play-console-api: runUpload handles resumable upload, validation, and comm
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('play-console-api: runPromote promotes existing versionCode to production track cleanly', async () => {
+  const parsed = parseCliArgs(['promote', '--version-code', '154', '--track', 'production', '--name', '1.2.41 (154)']);
+  assert.equal(parsed.command, 'promote');
+  assert.equal(parsed.versionCode, 154);
+
+  let trackBody = null;
+  const mockFetch = async (url, init = {}) => {
+    const sUrl = String(url);
+    if (sUrl === 'https://oauth2.googleapis.com/token') {
+      return new Response(JSON.stringify({ access_token: 'tok', expires_in: 3600 }), { status: 200 });
+    }
+    if (sUrl.endsWith('/edits') && init.method === 'POST') {
+      return new Response(JSON.stringify({ id: 'edit-promote-1' }), { status: 200 });
+    }
+    if (sUrl.endsWith('/tracks/production') && init.method === 'PUT') {
+      trackBody = JSON.parse(init.body);
+      return new Response(init.body, { status: 200 });
+    }
+    if (sUrl.endsWith(':validate') && init.method === 'POST') {
+      return new Response(JSON.stringify({ id: 'edit-promote-1' }), { status: 200 });
+    }
+    if (sUrl.includes(':commit') && init.method === 'POST') {
+      return new Response(JSON.stringify({ id: 'edit-promote-1' }), { status: 200 });
+    }
+    throw new Error(`Unexpected request: ${init.method} ${sUrl}`);
+  };
+
+  const client = createPublisherClient({ account: SAMPLE_ACCOUNT, fetchImpl: mockFetch });
+  const out = await runPromote(client, parsed);
+  assert.equal(out.ok, true);
+  assert.equal(out.versionCode, 154);
+  assert.equal(out.committedEditId, 'edit-promote-1');
+  assert.deepEqual(trackBody.releases[0].versionCodes, ['154']);
 });
