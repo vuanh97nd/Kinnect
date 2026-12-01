@@ -164,7 +164,7 @@ export async function pruneFcmToken({ client, env, userId, token }) {
   if (client) {
     try {
       await client.query("DELETE FROM kinnect_core.push_devices WHERE user_id=$1 AND kind='fcm' AND token=$2", [userId, token]);
-    } catch {}
+    } catch { }
   }
   if (env?.CALL_HUB) {
     await callHubPush(env, '/push-device/prune', { userId, kind: 'fcm', token });
@@ -294,7 +294,7 @@ export async function deliverFcmToUser({
           body: JSON.stringify({ message })
         });
         let respBody = {};
-        try { respBody = await resp.json(); } catch {}
+        try { respBody = await resp.json(); } catch { }
         return { resp, respBody };
       };
 
@@ -398,7 +398,7 @@ export async function sendFcmChatMessage({
       for (const row of prefRows) {
         if (Number(row?.muted) === 1 && row?.user_id) mutedIds.add(row.user_id);
       }
-    } catch {}
+    } catch { }
   }
 
   let eligibleIds = targets.filter(id => !mutedIds.has(id));
@@ -407,12 +407,12 @@ export async function sendFcmChatMessage({
   if (client) {
     try {
       const activeUsers = (await client.query(
-        'SELECT id FROM kinnect_core.users WHERE id=ANY($1::text[]) AND suspended=0',
-        [eligibleIds]
+        'SELECT id FROM kinnect_core.users WHERE id=ANY($1::text[]) AND suspended=0 AND NOT EXISTS(SELECT 1 FROM kinnect_core.blocks b WHERE (b.actor=kinnect_core.users.id AND b.target=$2) OR (b.actor=$2 AND b.target=kinnect_core.users.id))',
+        [eligibleIds, sender.id]
       )).rows;
       const allowedSet = new Set(activeUsers.map(r => r.id));
       eligibleIds = eligibleIds.filter(id => allowedSet.has(id));
-    } catch {}
+    } catch { }
   }
   if (!eligibleIds.length) return [];
 

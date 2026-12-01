@@ -17,6 +17,7 @@ import {createCallConfig} from '../lib/call-config.js';
 import {serveChatAttachment} from './chat-attachments.js';
 import {CallHub,revokeCallHubSession} from './call-hub.js';
 import {oauthRoute} from './oauth-routes.js';
+import {hasUser2fa,verifyUser2fa} from './two-factor-cloud.js';
 import {isFcmConfigured,isValidAppleToken,isValidFcmToken,registerPushDevice,unregisterPushDevice} from './firebase-push.js';
 export {AuthLimits} from './auth-limits.js';
 export {UserEvents} from './realtime.js';
@@ -101,19 +102,14 @@ export default {async fetch(request,env,ctx){
    }
    const user=await identity.verify(typeof input?.username==='string'?input.username.trim().toLowerCase():null,input?.password);
    if(!user)return json({error:'Thông tin đăng nhập không đúng hoặc tài khoản không khả dụng.'},401);
-   let has2fa=Boolean(user.profile?.two_factor_enabled||user.profile?.twoFactorEnabled);
-   if(!has2fa){
-    try{
-     const tbl=await client.query("SELECT 1 FROM information_schema.tables WHERE table_schema='kinnect_core' AND table_name='user_totp'");
-     if(tbl.rows.length){
-      const totp=await client.query('SELECT enabled FROM kinnect_core.user_totp WHERE user_id=$1',[user.id]);
-      if(Number(totp.rows[0]?.enabled)===1||totp.rows[0]?.enabled===true)has2fa=true;
-     }
-    }catch(totpErr){
-     if(totpErr?.code!=='42P01')throw totpErr;
-    }
+   const has2fa=await hasUser2fa(client,user);
+   if(has2fa&&env.KINNECT_DISABLE_2FA!=='1'){
+    const totpCode=input?.totpCode??input?.otp??input?.code;
+    if(!totpCode||!String(totpCode).trim())return json({error:'Nhập mã xác thực 2 lớp (2FA).',requires2fa:true},403);
+    const ver=await verifyUser2fa(client,user.id,totpCode);
+    if(ver.unavailable)return json({error:'Tài khoản đã bật xác thực 2 lớp (2FA). Vui lòng đăng nhập qua máy chủ chính.',requires2fa:true},403);
+    if(!ver.ok)return json({error:'Mã xác thực 2 lớp không đúng.',requires2fa:true},401);
    }
-   if(has2fa&&env.KINNECT_DISABLE_2FA!=='1')return json({error:'Tài khoản đã bật xác thực 2 lớp (2FA). Vui lòng đăng nhập qua máy chủ chính.',requires2fa:true},403);
    const token=await identity.createSession(user.id);
    return json({user:profile(user,true)},200,{'Set-Cookie':`kinnect_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800`});
   }
@@ -131,19 +127,31 @@ export default {async fetch(request,env,ctx){
   const shortVideoMatch=path.match(/^\/api\/shorts\/([A-Za-z0-9-]+)\/video$/);
   if((postMediaMatch||shortVideoMatch)&&['GET','HEAD'].includes(request.method)){
    if(!env.MEDIA_BUCKET)return json({error:'Không tìm thấy media.'},404);
+   const allowed=postMediaMatch
+    ?(await client.query(`SELECT 1 FROM kinnect_core.feed_snapshot s JOIN kinnect_core.users u ON u.id=s.author_id WHERE s.id=$1 AND s.hidden=0 AND u.suspended=0 AND NOT EXISTS(SELECT 1 FROM kinnect_core.blocks b WHERE (b.actor=$2 AND b.target=u.id) OR (b.target=$2 AND b.actor=u.id)) AND (s.visibility='public' OR s.author_id=$2 OR EXISTS(SELECT 1 FROM kinnect_core.follows f WHERE f.actor=$2 AND f.target=u.id)) LIMIT 1`,[postMediaMatch[1],user.id])).rows.length>0
+    :(await client.query(`SELECT 1 FROM kinnect_core.video_snapshot s JOIN kinnect_core.users u ON u.id=s.author_id WHERE s.id=$1 AND s.hidden=0 AND u.suspended=0 AND NOT EXISTS(SELECT 1 FROM kinnect_core.blocks b WHERE (b.actor=$2 AND b.target=u.id) OR (b.target=$2 AND b.actor=u.id)) LIMIT 1`,[shortVideoMatch[1],user.id])).rows.length>0;
+   if(!allowed)return json({error:'Không tìm thấy media.'},404);
    const key=postMediaMatch?`posts/${postMediaMatch[1]}`:`shorts/${shortVideoMatch[1]}`;
    const head=await env.MEDIA_BUCKET.head(key);
    if(!head)return json({error:'Không tìm thấy media.'},404);
    const total=Number(head.size||0);
    const ct=head.httpMetadata?.contentType||(shortVideoMatch?'video/mp4':'image/jpeg');
-   const baseHeaders={'Content-Type':ct,'Accept-Ranges':'bytes','Cache-Control':'private, max-age=300','X-Content-Type-Options':'nosniff'};
+   const baseHeaders={'Content-Type':ct,'Accept-Ranges':'bytes','Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
    if(request.method==='HEAD')return new Response(null,{status:200,headers:{...baseHeaders,'Content-Length':String(total)}});
    const range=request.headers.get('Range');
    if(range){
     const m=range.trim().match(/^bytes=(\d*)-(\d*)$/);
     if(m&&(m[1]||m[2])){
-     const start=m[1]?Number(m[1]):Math.max(0,total-Number(m[2]));
-     const end=m[2]?Math.min(Number(m[2]),total-1):total-1;
+     let start,end;
+     if(!m[1]){
+      const suffix=Number(m[2]);
+      if(!Number.isSafeInteger(suffix)||suffix<=0||total<=0)return new Response(null,{status:416,headers:{...baseHeaders,'Content-Range':`bytes */${total}`}});
+      start=Math.max(0,total-suffix);
+      end=total-1;
+     }else{
+      start=Number(m[1]);
+      end=m[2]?Math.min(Number(m[2]),total-1):total-1;
+     }
      if(Number.isSafeInteger(start)&&Number.isSafeInteger(end)&&start>=0&&start<=end&&start<total){
       const obj=await env.MEDIA_BUCKET.get(key,{range:{offset:start,length:end-start+1}});
       if(!obj)return json({error:'Không tìm thấy media.'},404);
@@ -261,7 +269,7 @@ export default {async fetch(request,env,ctx){
    const targetType=typeof b?.targetType==='string'?b.targetType.trim():'';
    const reason=typeof b?.reason==='string'?b.reason.trim().slice(0,500):'';
    const targetId=targetType==='app'?user.id:(typeof b?.targetId==='string'?b.targetId.trim():'');
-   if(!['user','post','short','comment','app'].includes(targetType)||!targetId||!reason){
+   if(!['user','post','short','comment','story','message','group_message','app'].includes(targetType)||!targetId||!reason){
     return json({error:'Thiếu thông tin báo cáo hợp lệ.'},400);
    }
    try{
@@ -276,17 +284,25 @@ export default {async fetch(request,env,ctx){
   if(path==='/api/me/location'&&request.method==='PATCH'){
    const raw=await request.text();if(raw.length>1024)return json({error:'Too large'},413);
    let b;try{b=JSON.parse(raw||'{}');}catch{return json({error:'Invalid JSON'},400);}
-   const enabled=Boolean(b?.enabled);
-   const lat=Number(b?.latitude),lng=Number(b?.longitude);
-   const hasCoords=Number.isFinite(lat)&&Number.isFinite(lng)&&Math.abs(lat)<=90&&Math.abs(lng)<=180;
-   const full=(await client.query('SELECT * FROM kinnect_core.users WHERE id=$1',[user.id])).rows[0];
-   if(!full)return json({error:'Không tìm thấy tài khoản.'},404);
-   const nextProfile={...(full.profile||{}),show_distance:enabled?1:0};
-   if(enabled&&hasCoords){nextProfile.latitude=lat;nextProfile.longitude=lng;nextProfile.location_at=Date.now();}
-   else if(!enabled){delete nextProfile.latitude;delete nextProfile.longitude;delete nextProfile.location_at;}
-   await client.query('UPDATE kinnect_core.users SET profile=$2::jsonb WHERE id=$1',[user.id,JSON.stringify(nextProfile)]);
+   if(typeof b?.enabled!=='boolean')return json({error:'Trạng thái vị trí không hợp lệ.'},400);
+   const enabled=b.enabled;
+   let upd;
+   if(enabled){
+    const rawLat=b.latitude,rawLng=b.longitude;
+    const validRaw=rawLat!==null&&rawLat!==undefined&&rawLat!==''&&rawLng!==null&&rawLng!==undefined&&rawLng!=='';
+    const lat=Number(rawLat),lng=Number(rawLng);
+    if(!validRaw||!Number.isFinite(lat)||!Number.isFinite(lng)||Math.abs(lat)>90||Math.abs(lng)>180){
+     return json({error:'Tọa độ vị trí không hợp lệ.'},400);
+    }
+    const qLat=Math.round(lat/0.045)*0.045,qLng=Math.round(lng/0.045)*0.045;
+    const patch=JSON.stringify({nearby_enabled:true,latitude:qLat,longitude:qLng,location_at:Date.now()});
+    upd=(await client.query("UPDATE kinnect_core.users SET profile=COALESCE(profile,'{}'::jsonb)||$2::jsonb WHERE id=$1 RETURNING *",[user.id,patch])).rows[0];
+   }else{
+    upd=(await client.query("UPDATE kinnect_core.users SET profile=(COALESCE(profile,'{}'::jsonb)-'latitude'-'longitude'-'location_at')||'{\"nearby_enabled\":false}'::jsonb WHERE id=$1 RETURNING *",[user.id])).rows[0];
+   }
+   if(!upd)return json({error:'Không tìm thấy tài khoản.'},404);
    const blocked=(await client.query('SELECT target FROM kinnect_core.blocks WHERE actor=$1',[user.id])).rows.map(r=>r.target);
-   return json({ok:true,user:{...profile({...full,profile:nextProfile},true),blockedUserIds:blocked}});
+   return json({ok:true,user:{...profile(upd,true),blockedUserIds:blocked}});
   }
   if((path==='/api/me/avatar'||path==='/api/me/cover')&&request.method==='POST'){
    if(!env.MEDIA_BUCKET)return json({error:'Kho lưu trữ ảnh (R2) chưa được cấu hình.'},503);

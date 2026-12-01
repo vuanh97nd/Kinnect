@@ -97,17 +97,52 @@ export default {
       }
       if (/^\/fgs-[a-z0-9-]+\.mp4$/.test(path) && env.MEDIA_BUCKET) {
         const key = path.slice(1);
-        const obj = await env.MEDIA_BUCKET.get(key);
-        if (obj) {
+        const head = await env.MEDIA_BUCKET.head(key);
+        if (head) {
+          const total = Number(head.size || 0);
           const headers = new Headers();
-          headers.set("Content-Type", "video/mp4");
+          headers.set("Content-Type", head.httpMetadata?.contentType || "video/mp4");
           headers.set("Accept-Ranges", "bytes");
           headers.set("Cache-Control", "public, max-age=3600");
           headers.set("X-Robots-Tag", "noindex, nofollow");
-          return new Response(request.method === "HEAD" ? null : obj.body, {
-            status: 200,
-            headers,
-          });
+          if (request.method === "HEAD") {
+            headers.set("Content-Length", String(total));
+            return new Response(null, { status: 200, headers });
+          }
+          const range = request.headers.get("Range");
+          if (range) {
+            const m = range.trim().match(/^bytes=(\d*)-(\d*)$/);
+            if (m && (m[1] || m[2])) {
+              let start, end;
+              if (!m[1]) {
+                const suffix = Number(m[2]);
+                if (!Number.isSafeInteger(suffix) || suffix <= 0 || total <= 0) {
+                  headers.set("Content-Range", `bytes */${total}`);
+                  return new Response(null, { status: 416, headers });
+                }
+                start = Math.max(0, total - suffix);
+                end = total - 1;
+              } else {
+                start = Number(m[1]);
+                end = m[2] ? Math.min(Number(m[2]), total - 1) : total - 1;
+              }
+              if (Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start <= end && start < total) {
+                const obj = await env.MEDIA_BUCKET.get(key, { range: { offset: start, length: end - start + 1 } });
+                if (obj) {
+                  headers.set("Content-Range", `bytes ${start}-${end}/${total}`);
+                  headers.set("Content-Length", String(end - start + 1));
+                  return new Response(obj.body, { status: 206, headers });
+                }
+              }
+            }
+            headers.set("Content-Range", `bytes */${total}`);
+            return new Response(null, { status: 416, headers });
+          }
+          const obj = await env.MEDIA_BUCKET.get(key);
+          if (obj) {
+            headers.set("Content-Length", String(obj.size ?? total));
+            return new Response(obj.body, { status: 200, headers });
+          }
         }
       }
     }

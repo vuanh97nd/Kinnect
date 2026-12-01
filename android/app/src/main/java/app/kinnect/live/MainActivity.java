@@ -2138,6 +2138,12 @@ public class MainActivity extends Activity {
       }
       lbBody.removeAllViews();
       JSONArray entries = data != null ? data.optJSONArray("entries") : null;
+      if (error != null || data == null) {
+        TextView errMsg = label(I18n.t("Không tải được bảng xếp hạng. Kéo để thử lại."), 13, MUTED);
+        errMsg.setPadding(0, dp(4), 0, dp(4));
+        lbBody.addView(errMsg);
+        return;
+      }
       if (entries == null || entries.length() == 0) {
         TextView empty = label(I18n.t("Chơi ván đầu tiên để lên bảng xếp hạng cùng bạn bè!"), 13, MUTED);
         empty.setPadding(0, dp(4), 0, dp(4));
@@ -4421,7 +4427,12 @@ public class MainActivity extends Activity {
         nearScrollY = 0;
         nearQuery = searchInput.getText().toString().trim();
         clearWrap.setVisibility(nearQuery.isEmpty() ? View.GONE : View.VISIBLE);
-        loadPeople(nearQuery, nearby);
+        boolean canNearbyNow = me != null && me.optBoolean("hasLocation");
+        if (discoverSort.equals("near") && !canNearbyNow) {
+          requestLocation();
+        } else {
+          loadPeople(nearQuery, discoverSort.equals("near") && canNearbyNow);
+        }
         return true;
       }
       return false;
@@ -4487,6 +4498,26 @@ public class MainActivity extends Activity {
       content.addView(primary(I18n.t("Bật vị trí"), () -> requestLocation()));
       return;
     }
+    if (discoverSort.equals("near") && hasLocation) {
+      LinearLayout locBar = row();
+      locBar.setGravity(Gravity.CENTER_VERTICAL);
+      locBar.setPadding(dp(2), 0, dp(2), dp(10));
+      TextView radInfo = label(I18n.t("Bán kính: ") + discoverRadius + " km", 12, MUTED);
+      locBar.addView(radInfo, new LinearLayout.LayoutParams(0, -2, 1));
+      LinearLayout refreshLoc = row();
+      refreshLoc.setGravity(Gravity.CENTER_VERTICAL);
+      refreshLoc.setPadding(dp(12), dp(8), dp(12), dp(8));
+      refreshLoc.setBackground(pressable(PRIMARY_SOFT, 99));
+      refreshLoc.addView(icon("map_pin", 13, ACCENT_TEXT), new LinearLayout.LayoutParams(dp(13), dp(13)));
+      TextView refreshLocText = label(I18n.t("Cập nhật vị trí"), 12, ACCENT_TEXT);
+      refreshLocText.setTypeface(ApprovedTypography.medium(this));
+      refreshLocText.setPadding(dp(5), 0, 0, 0);
+      refreshLoc.addView(refreshLocText);
+      refreshLoc.setOnClickListener(v -> requestLocation(true));
+      locBar.addView(refreshLoc, new LinearLayout.LayoutParams(-2, Math.max(dp(40), raw48)));
+      UiMetrics.enforceMinTouchTarget(refreshLoc, 48);
+      content.addView(locBar, new LinearLayout.LayoutParams(-1, -2));
+    }
     loadPeople(nearQuery, nearby);
   }
 
@@ -4507,13 +4538,22 @@ public class MainActivity extends Activity {
     content.addView(people);
     final LinearLayout list = people;
     final String requestedTab = discoverSort;
+    final boolean canNearby = me != null && me.optBoolean("hasLocation");
+    if (requestedTab.equals("near") && !canNearby) {
+      if (complete != null)
+        complete.run();
+      return;
+    }
+    final boolean effectiveNearby = requestedTab.equals("near") && canNearby;
     String filters = "&minWeight=" + nearMinWeight + "&maxWeight=" + nearMaxWeight + "&minHeight=" + nearMinHeight
         + "&maxHeight=" + nearMaxHeight + "&orientation=" + encode(nearOrientation) + "&communityRole="
         + encode(nearCommunityRole) + "&gender=" + encode(nearGender) + "&minAge=" + nearMinAge + "&maxAge="
         + nearMaxAge + "&intent=" + encode(nearIntent) + (nearRecent ? "&recent=1" : "");
     String sort = nearOnline ? "active" : requestedTab.equals("near") ? "new" : "interests";
-    String path = "/api/discover?q=" + encode(query) + (nearby ? "&nearby=1&radius=" + discoverRadius : "") + filters
-        + "&sort=" + sort + (requestedTab.equals("following") ? "&following=1" : "");
+    long locVer = effectiveNearby && me != null ? me.optLong("locationAt", 0) : 0;
+    String path = "/api/discover?q=" + encode(query)
+        + (effectiveNearby ? "&nearby=1&radius=" + discoverRadius + (locVer > 0 ? "&lv=" + locVer : "") : "")
+        + filters + "&sort=" + sort + (requestedTab.equals("following") ? "&following=1" : "");
     Done render = data -> {
       if (people != list || !discoverSort.equals(requestedTab))
         return;
@@ -4566,7 +4606,7 @@ public class MainActivity extends Activity {
           ((ScrollView) content.getParent()).scrollTo(0, nearScrollY);
       });
     };
-    if (refreshing)
+    if (refreshing || effectiveNearby)
       request("GET", path, null, render, complete);
     else
       cachedRequest(path, render, complete);
@@ -7637,10 +7677,21 @@ public class MainActivity extends Activity {
     groupRow(access, "shield_check", I18n.t("Chính sách quyền riêng tư"), false,
         () -> nativeDocument("privacy", () -> settings()));
     groupRow(access, "location_off", I18n.t("Tắt tìm quanh đây"), false,
-        () -> request("PATCH", "/api/me/location", json("enabled", false), result -> {
-          me = result.optJSONObject("user");
+        () -> api.call("PATCH", "/api/me/location", json("enabled", false), (result, err, st) -> {
+          if (isFinishing() || isDestroyed())
+            return;
+          if (err != null || result == null) {
+            say(err != null && !err.isEmpty() ? err : I18n.t("Chưa tắt được tìm quanh đây."));
+            return;
+          }
+          JSONObject updated = result.optJSONObject("user");
+          if (updated != null)
+            me = updated;
           say(I18n.t("Đã tắt tìm quanh đây"));
-          settings();
+          if ("discover".equals(tab) && onTabRoot)
+            refreshPeopleSearch();
+          else
+            settings();
         }));
     TextView note = label(I18n.t("Vị trí chỉ cập nhật khi bạn chọn tìm quanh đây."), 12, MUTED);
     note.setPadding(dp(6), 0, dp(6), 0);
@@ -9437,8 +9488,12 @@ public class MainActivity extends Activity {
   private boolean silentLocate = false;
 
   private void requestLocation() {
+    requestLocation(false);
+  }
+
+  private void requestLocation(final boolean forceFresh) {
     if (checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
-      locate();
+      locate(forceFresh);
       return;
     }
     new Sheet(this)
@@ -9452,33 +9507,46 @@ public class MainActivity extends Activity {
                 new String[] { Manifest.permission.ACCESS_COARSE_LOCATION },
                 101);
           else
-            locate();
+            locate(forceFresh);
         })
         .setNegativeButton(I18n.t("Hủy"), null)
         .show();
   }
 
-  // Lấy vị trí: dùng vị trí gần nhất trong 30 phút, nếu không có thì hỏi đồng
-  // thời mạng / GPS / fused,
-  // nguồn nào trả về trước thì dùng. Máy chủ chỉ lưu ô ~5 km, không lưu toạ độ
-  // chính xác.
+  // Lấy vị trí: dùng vị trí gần nhất trong 5 phút nếu có, nếu không thì hỏi đồng
+  // thời mạng / GPS / fused, nguồn nào trả về trước thì dùng. Máy chủ chỉ lưu ô ~5 km.
   private void locate() {
+    locate(false);
+  }
+
+  private void locate(boolean forceFresh) {
     try {
       final LocationManager manager = (LocationManager) getSystemService(LOCATION_SERVICE);
-      Location best = null;
-      for (String name : manager.getProviders(true)) {
-        Location last = manager.getLastKnownLocation(name);
-        if (last != null && System.currentTimeMillis() - last.getTime() < 1800000
-            && (best == null || last.getTime() > best.getTime()))
-          best = last;
-      }
-      if (best != null) {
-        sendLocation(best);
-        return;
+      if (!forceFresh) {
+        Location best = null;
+        for (String name : manager.getProviders(true)) {
+          try {
+            Location last = manager.getLastKnownLocation(name);
+            if (last == null)
+              continue;
+            long ageMs = last.getElapsedRealtimeNanos() > 0
+                ? (SystemClock.elapsedRealtimeNanos() - last.getElapsedRealtimeNanos()) / 1000000L
+                : (System.currentTimeMillis() - last.getTime());
+            boolean accuracyOk = !last.hasAccuracy() || last.getAccuracy() <= 3000f;
+            if (ageMs >= 0 && ageMs < 300000L && accuracyOk && (best == null || last.getTime() > best.getTime()))
+              best = last;
+          } catch (Exception ignored) {
+          }
+        }
+        if (best != null) {
+          sendLocation(best);
+          return;
+        }
       }
       List<String> sources = new ArrayList<>();
+      List<String> allProviders = manager.getAllProviders();
       for (String name : new String[] { "fused", LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER })
-        if (manager.getAllProviders().contains(name) && manager.isProviderEnabled(name))
+        if (allProviders.contains(name) && manager.isProviderEnabled(name))
           sources.add(name);
       if (sources.isEmpty()) {
         if (!silentLocate)
@@ -9487,11 +9555,15 @@ public class MainActivity extends Activity {
         return;
       }
       stopLocation();
+      final Set<String> activeProviders = new HashSet<>();
       locationListener = new LocationListener() {
         public void onLocationChanged(Location value) {
           if (locationListener != this)
             return;
-          manager.removeUpdates(this);
+          try {
+            manager.removeUpdates(this);
+          } catch (SecurityException ignored) {
+          }
           locationListener = null;
           sendLocation(value);
         }
@@ -9500,6 +9572,17 @@ public class MainActivity extends Activity {
         }
 
         public void onProviderDisabled(String p) {
+          activeProviders.remove(p);
+          if (activeProviders.isEmpty() && locationListener == this) {
+            try {
+              manager.removeUpdates(this);
+            } catch (SecurityException ignored) {
+            }
+            locationListener = null;
+            if (!silentLocate)
+              say(I18n.t("Hãy bật Vị trí trên điện thoại rồi thử lại."));
+            silentLocate = false;
+          }
         }
 
         public void onStatusChanged(String p, int s, Bundle b) {
@@ -9508,15 +9591,26 @@ public class MainActivity extends Activity {
       for (String name : sources) {
         try {
           manager.requestLocationUpdates(name, 0, 0, locationListener, Looper.getMainLooper());
+          activeProviders.add(name);
         } catch (Exception ignored) {
         }
+      }
+      if (activeProviders.isEmpty()) {
+        locationListener = null;
+        if (!silentLocate)
+          say(I18n.t("Chưa đăng ký được dịch vụ vị trí. Hãy kiểm tra cài đặt vị trí."));
+        silentLocate = false;
+        return;
       }
       if (!silentLocate)
         say(I18n.t("Đang lấy vị trí gần đúng…"));
       final LocationListener waiting = locationListener;
       handler.postDelayed(() -> {
         if (locationListener == waiting && waiting != null) {
-          manager.removeUpdates(waiting);
+          try {
+            manager.removeUpdates(waiting);
+          } catch (SecurityException ignored) {
+          }
           locationListener = null;
           if (!silentLocate)
             say(I18n.t("Chưa lấy được vị trí. Hãy ra chỗ thoáng hoặc bật Wi‑Fi rồi thử lại."));
@@ -9529,7 +9623,7 @@ public class MainActivity extends Activity {
   }
 
   private void sendLocation(Location location) {
-    request(
+    api.call(
         "PATCH",
         "/api/me/location",
         json(
@@ -9539,15 +9633,24 @@ public class MainActivity extends Activity {
             location.getLatitude(),
             "longitude",
             location.getLongitude()),
-        d -> {
-          boolean had = me != null && me.optBoolean("hasLocation");
-          me = d.optJSONObject("user");
+        (d, err, st) -> {
+          if (isFinishing() || isDestroyed())
+            return;
           boolean quiet = silentLocate;
           silentLocate = false;
-          if (!quiet || (!had && tab.equals("discover") && onTabRoot))
+          if (err != null || d == null) {
+            if (!quiet)
+              say(err != null && !err.isEmpty() ? err : I18n.t("Chưa lưu được vị trí. Hãy thử lại."));
+            return;
+          }
+          boolean had = me != null && me.optBoolean("hasLocation");
+          JSONObject updated = d.optJSONObject("user");
+          if (updated != null)
+            me = updated;
+          if ((!quiet || !had) && tab.equals("discover") && onTabRoot)
             refreshPeopleSearch();
-          else
-            say("");
+          else if (!quiet)
+            say(I18n.t("Đã cập nhật vị trí gần đúng"));
         });
   }
 
@@ -9674,12 +9777,13 @@ public class MainActivity extends Activity {
           JSONObject fresh = data.optJSONObject("user");
           boolean styleChanged = fresh != null && (!fresh.optString("storeStyle").equals(me.optString("storeStyle"))
               || !fresh.optString("storeMembership").equals(me.optString("storeMembership")));
+          boolean locChanged = fresh != null && fresh.optBoolean("hasLocation") != me.optBoolean("hasLocation");
           boolean avatarChanged = fresh != null && !fresh.optString("avatar", "").equals(me.optString("avatar", ""));
           if (avatarChanged)
             applyUpdatedAvatar(fresh, null);
           else if (fresh != null)
             me = fresh;
-          if (styleChanged)
+          if (styleChanged || (locChanged && "discover".equals(tab) && onTabRoot))
             refreshPage();
         }
       });
@@ -13751,7 +13855,7 @@ public class MainActivity extends Activity {
   private LinearLayout chatReplyBanner = null;
   private EditText chatActiveInput = null;
   private boolean chatHasMore = false;
-  private long chatNextCursor = 0;
+  private String chatNextCursor = "";
   private List<JSONObject> chatOlderMessages = new ArrayList<>();
 
   private void loadMoreFeedPosts(final LinearLayout list) {
@@ -13975,7 +14079,7 @@ public class MainActivity extends Activity {
     chatReplyTarget = null;
     chatOlderMessages = new ArrayList<>();
     chatHasMore = false;
-    chatNextCursor = 0;
+    chatNextCursor = "";
     chatPendingReload = false;
     chatInitialScroll = true;
     chatForceScrollBottom = false;
@@ -14303,7 +14407,8 @@ public class MainActivity extends Activity {
         return;
       if (chatOlderMessages.isEmpty()) {
         chatHasMore = data.optBoolean("hasMore");
-        chatNextCursor = data.optLong("nextCursor", 0);
+        String rawCur = data.optString("nextCursor", "");
+        chatNextCursor = "null".equals(rawCur) ? "" : rawCur;
       }
       JSONArray messages = new JSONArray();
       Set<String> seenMsgIds = new HashSet<>();
@@ -14327,13 +14432,14 @@ public class MainActivity extends Activity {
       chatForceScrollBottom = false;
       lastMessages = signature;
       LinearLayout nextList = column();
-      if (chatHasMore && chatNextCursor > 0) {
-        final long beforeCursor = chatNextCursor;
+      if (chatHasMore && !chatNextCursor.isEmpty()) {
+        final String beforeCursor = chatNextCursor;
         nextList.addView(button(I18n.t("Xem tin nhắn cũ hơn"),
-            () -> request("GET", path + "?limit=50&before=" + beforeCursor, null, olderData -> {
+            () -> request("GET", path + "?limit=50&before=" + encode(beforeCursor), null, olderData -> {
               JSONArray older = olderData.optJSONArray("messages");
               chatHasMore = olderData.optBoolean("hasMore");
-              chatNextCursor = olderData.optLong("nextCursor", 0);
+              String rawNextCur = olderData.optString("nextCursor", "");
+              chatNextCursor = "null".equals(rawNextCur) ? "" : rawNextCur;
               if (older != null && older.length() > 0) {
                 List<JSONObject> merged = new ArrayList<>();
                 for (int oi = 0; oi < older.length(); oi++)

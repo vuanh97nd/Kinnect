@@ -51,9 +51,13 @@ const SQL = {
     insertPin: `INSERT INTO chat_pins(message_id,pinned_by) VALUES(?,?) ON CONFLICT DO NOTHING`,
     getPreference: `SELECT * FROM chat_preferences WHERE conversation_id=? AND user_id=?`,
     savePreference: `INSERT INTO chat_preferences(conversation_id,user_id,hidden,muted,pinned,unread) VALUES(?,?,?,?,?,?) ON CONFLICT(conversation_id,user_id) DO UPDATE SET hidden=excluded.hidden,muted=excluded.muted,pinned=excluded.pinned,unread=excluded.unread`,
+    renameGroup: `UPDATE chat_conversations SET name=? WHERE id=?`,
+    leaveMember: `UPDATE chat_members SET left_at=? WHERE conversation_id=? AND user_id=? AND left_at IS NULL`,
+    rejoinMember: `INSERT INTO chat_members(conversation_id,user_id,role,joined_at,left_at) VALUES(?,?,?,?,NULL) ON CONFLICT(conversation_id,user_id) DO UPDATE SET left_at=NULL,role=excluded.role,joined_at=excluded.joined_at`,
+    setMemberRole: `UPDATE chat_members SET role=? WHERE conversation_id=? AND user_id=? AND left_at IS NULL`,
 };
 export async function nativeChatRoute({ request, env, client, user, json, runBackground }) {
-    const urlObj = new URL(request.url), path = urlObj.pathname, dm = path.match(/^\/api\/users\/([A-Za-z0-9-]+)\/messages$/), group = path.match(/^\/api\/groups\/([A-Za-z0-9-]+)(?:\/(messages))?$/), msgAction = path.match(/^\/api\/chat-messages\/(direct|group)\/([A-Za-z0-9-]+)(?:\/(recall|reaction|pin))?$/), prefRoute = path.match(/^\/api\/chat-preferences\/(direct|group)\/([A-Za-z0-9-]+)$/);
+    const urlObj = new URL(request.url), path = urlObj.pathname, dm = path.match(/^\/api\/users\/([A-Za-z0-9-]+)\/messages$/), group = path.match(/^\/api\/groups\/([A-Za-z0-9-]+)(?:\/(messages|leave|members|roles))?$/), msgAction = path.match(/^\/api\/chat-messages\/(direct|group)\/([A-Za-z0-9-]+)(?:\/(recall|reaction|pin))?$/), prefRoute = path.match(/^\/api\/chat-preferences\/(direct|group)\/([A-Za-z0-9-]+)$/);
     if (!['/api/conversations', '/api/groups'].includes(path) && !dm && !group && !msgAction && !prefRoute) return null;
     const db = env.CHAT_DB;
     const blocked = (await client.query('SELECT target AS id FROM kinnect_core.blocks WHERE actor=$1 UNION SELECT actor AS id FROM kinnect_core.blocks WHERE target=$1', [user.id])).rows.map(x => x.id);
@@ -178,25 +182,94 @@ export async function nativeChatRoute({ request, env, client, user, json, runBac
                 if (!existing) await db.batch([statement('createDirect', conversationId, JSON.stringify([user.id, peer].sort()), user.id, Date.now()), ...[user.id, peer].map(uid => statement('addMember', conversationId, uid, 'member', 0))]);
             } else if (!existing && request.method === 'GET') return json({ messages: [] });
         } else if (group) {
-            conversationId = group[1]; const ctx = await context(conversationId); if (ctx.c.kind !== 'group') fail(404, 'Không tìm thấy nhóm.');
-            if (!group[2] && request.method === 'GET') return json({ group: await summary(ctx.c, ctx.members) });
-            if (!group[2] && request.method === 'PATCH') {
+            conversationId = group[1]; const subGroup = group[2] || ''; const ctx = await context(conversationId); if (ctx.c.kind !== 'group') fail(404, 'Không tìm thấy nhóm.');
+            const myMember = ctx.members.find(m => m.user_id === user.id);
+            const myRole = myMember?.role || 'member';
+            const currentIds = ctx.members.map(m => m.user_id);
+            if (!subGroup && request.method === 'GET') return json({ group: await summary(ctx.c, ctx.members) });
+            if (!subGroup && request.method === 'PATCH') {
                 const b = await body(), nextName = typeof b.name === 'string' ? b.name.trim().slice(0, 80) : '';
                 if (!nextName) fail(400, 'Tên nhóm không hợp lệ.');
-                await db.prepare('UPDATE chat_conversations SET name=? WHERE id=?').bind(nextName, conversationId).run();
-                const members = ctx.members.map(m => m.user_id);
-                await Promise.all([invalidateUsers(env, members), notifyCallHub(env, members, ['conversations-changed'])]);
+                await statement('renameGroup', nextName, conversationId).run();
+                await Promise.all([invalidateUsers(env, currentIds), notifyCallHub(env, currentIds, ['conversations-changed'])]);
                 const ctx2 = await context(conversationId);
                 return json({ ok: true, group: await summary(ctx2.c, ctx2.members) });
             }
-            if (!group[2]) fail(405, 'Phương thức không hỗ trợ.');
+            if (subGroup === 'leave' && request.method === 'POST') {
+                const now = Date.now();
+                const remaining = ctx.members.filter(m => m.user_id !== user.id);
+                const ops = [statement('leaveMember', now, conversationId, user.id)];
+                if (myRole === 'owner' && remaining.length) {
+                    const successor = remaining.find(m => m.role === 'deputy') || remaining[0];
+                    ops.push(statement('setMemberRole', 'owner', conversationId, successor.user_id));
+                }
+                await db.batch(ops);
+                await Promise.all([invalidateUsers(env, currentIds), notifyCallHub(env, currentIds, ['conversations-changed'])]);
+                return json({ ok: true });
+            }
+            if (subGroup === 'members' && request.method === 'POST') {
+                if (!['owner', 'deputy'].includes(myRole)) fail(403, 'Chỉ trưởng nhóm hoặc phó nhóm được thêm thành viên.');
+                const b = await body();
+                const rawList = Array.isArray(b.members) ? b.members : (typeof b.userId === 'string' ? [b.userId] : []);
+                const reqIds = [...new Set(rawList.filter(x => typeof x === 'string').map(x => x.trim()).filter(x => x && x !== user.id && !currentIds.includes(x)))].slice(0, 50);
+                if (!reqIds.length) fail(400, 'Chọn thành viên hợp lệ để thêm.');
+                const validMap = await people(reqIds);
+                const addIds = reqIds.filter(id => validMap.has(id) && !blockedSet.has(id));
+                if (!addIds.length) fail(400, 'Không thể thêm thành viên đã chọn.');
+                if (currentIds.length + addIds.length > 100) fail(400, 'Nhóm tối đa 100 thành viên.');
+                const now = Date.now();
+                await db.batch(addIds.map(id => statement('rejoinMember', conversationId, id, 'member', now)));
+                const notifyIds = [...new Set([...currentIds, ...addIds])];
+                await Promise.all([invalidateUsers(env, notifyIds), notifyCallHub(env, notifyIds, ['conversations-changed'])]);
+                const ctx2 = await context(conversationId);
+                return json({ ok: true, group: await summary(ctx2.c, ctx2.members) });
+            }
+            if (subGroup === 'members' && request.method === 'DELETE') {
+                const b = await body();
+                const targetId = typeof b.userId === 'string' ? b.userId.trim() : '';
+                const target = ctx.members.find(m => m.user_id === targetId);
+                if (!target || targetId === user.id) fail(400, 'Thành viên không hợp lệ.');
+                if (target.role === 'owner') fail(403, 'Không thể xóa trưởng nhóm.');
+                if (myRole !== 'owner' && !(myRole === 'deputy' && target.role === 'member')) fail(403, 'Không có quyền xóa thành viên này.');
+                await statement('leaveMember', Date.now(), conversationId, targetId).run();
+                await Promise.all([invalidateUsers(env, currentIds), notifyCallHub(env, currentIds, ['conversations-changed'])]);
+                const ctx2 = await context(conversationId);
+                return json({ ok: true, group: await summary(ctx2.c, ctx2.members) });
+            }
+            if (subGroup === 'roles' && request.method === 'PATCH') {
+                if (myRole !== 'owner') fail(403, 'Chỉ trưởng nhóm mới đổi được vai trò.');
+                const b = await body();
+                const targetId = typeof b.userId === 'string' ? b.userId.trim() : '';
+                const nextRole = typeof b.role === 'string' ? b.role.trim() : '';
+                if (!['member', 'deputy', 'owner'].includes(nextRole)) fail(400, 'Vai trò không hợp lệ.');
+                const target = ctx.members.find(m => m.user_id === targetId);
+                if (!target || targetId === user.id) fail(404, 'Không tìm thấy thành viên.');
+                const ops = nextRole === 'owner'
+                    ? [statement('setMemberRole', 'owner', conversationId, targetId), statement('setMemberRole', 'member', conversationId, user.id)]
+                    : [statement('setMemberRole', nextRole, conversationId, targetId)];
+                await db.batch(ops);
+                await Promise.all([invalidateUsers(env, currentIds), notifyCallHub(env, currentIds, ['conversations-changed'])]);
+                const ctx2 = await context(conversationId);
+                return json({ ok: true, group: await summary(ctx2.c, ctx2.members) });
+            }
+            if (subGroup !== 'messages') fail(405, 'Phương thức không hỗ trợ.');
         }
         if (!conversationId) fail(405, 'Phương thức không hỗ trợ.');
         const repository = createCloudChatRepository({ db, authorize: async (_, id) => { await context(id); return true; } }), ctx = await context(conversationId);
         if (request.method === 'GET') {
             const reqLimit = Math.min(100, Math.max(1, Number(urlObj.searchParams.get('limit') || 50) || 50));
-            const beforeRaw = Number(urlObj.searchParams.get('before') || 0);
-            const beforeCursor = Number.isSafeInteger(beforeRaw) && beforeRaw > 0 ? { created: beforeRaw, id: '~' } : null;
+            const rawBefore = (urlObj.searchParams.get('before') || '').trim();
+            let beforeCursor = null;
+            if (rawBefore) {
+                const colonIdx = rawBefore.indexOf(':');
+                if (colonIdx > 0) {
+                    const ts = Number(rawBefore.slice(0, colonIdx)), cid = rawBefore.slice(colonIdx + 1).trim();
+                    if (Number.isSafeInteger(ts) && ts > 0 && cid) beforeCursor = { created: ts, id: cid };
+                } else {
+                    const ts = Number(rawBefore);
+                    if (Number.isSafeInteger(ts) && ts > 0) beforeCursor = { created: ts, id: '~' };
+                }
+            }
             const fetchLimit = reqLimit < 100 ? reqLimit + 1 : 100;
             const fetched = await repository.list({ actor: user.id, conversationId, before: beforeCursor, limit: fetchLimit });
             const hasMore = reqLimit < 100 ? fetched.length > reqLimit : fetched.length === 100;
@@ -213,7 +286,7 @@ export async function nativeChatRoute({ request, env, client, user, json, runBac
             const receipts = list.length ? await rows('receipts', messageIds) : [], pins = list.length ? await rows('pins', messageIds) : [], files = list.length ? await rows('files', messageIds) : [], users = await people([...new Set([...ctx.members.map(m => m.user_id), ...replyRows.map(r => r.sender_id)])]);
             await statement('reveal', conversationId, user.id).run();
             await client.query(dm ? "UPDATE kinnect_core.notifications SET seen=1 WHERE user_id=$1 AND actor=$2 AND kind IN ('message','missed_call')" : "UPDATE kinnect_core.notifications SET seen=1 WHERE user_id=$1 AND ref=$2 AND kind='group_message'", [user.id, dm ? peer : conversationId]);
-            const nextCursor = hasMore && rawList.length ? rawList[rawList.length - 1].created_at : null;
+            const nextCursor = hasMore && rawList.length ? `${rawList[rawList.length - 1].created_at}:${rawList[rawList.length - 1].id}` : null;
             return json({
                 messages: list.reverse().map(m => {
                     const seen = receipts.filter(r => r.message_id === m.id), react = reactions.filter(r => r.message_id === m.id && !excluded.includes(r.user_id)), f = files.find(f => f.message_id === m.id), r = seen.find(r => r.user_id === peer) || {};

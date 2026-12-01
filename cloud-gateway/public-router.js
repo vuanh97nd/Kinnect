@@ -24,7 +24,7 @@ export async function publicRoute(request, env) {
                 if (legacyOrigin && legacyOrigin !== url.origin && env.SERVERLESS_ONLY !== 'true') {
                     try {
                         const pc = await fetch(new URL('/api/me?legacy=1', legacyOrigin), { headers: { Cookie: request.headers.get('Cookie') || '' }, redirect: 'manual', signal: AbortSignal.timeout(1800) });
-                        if (pc.ok) { const extra = (await pc.json()).user; if (extra?.id === data.user.id) data.user = { ...data.user, ...extra, role: data.user.role, suspended: data.user.suspended, blockedUserIds: data.user.blockedUserIds }; }
+                        if (pc.ok) { const extra = (await pc.json()).user; if (extra?.id === data.user.id) data.user = { ...data.user, ...extra, role: data.user.role, suspended: data.user.suspended, blockedUserIds: data.user.blockedUserIds, hasLocation: data.user.hasLocation, showDistance: data.user.showDistance, locationAt: data.user.locationAt ?? null }; }
                     } catch { }
                 }
                 return new Response(JSON.stringify(data), { status: 200, headers });
@@ -77,24 +77,19 @@ export async function publicRoute(request, env) {
         if (request.method === 'GET' && (['/api/discover', '/api/friends', '/api/friend-requests', '/api/friend-suggestions'].includes(path) || /^\/api\/users\/[^/]+$/.test(path))) return cloud(request);
         if (request.method === 'GET' && ['/api/posts', '/api/shorts'].includes(path)) return cloud(request);
         if (request.method === 'GET' && path === '/api/stories') return json({ stories: [] });
-        if (request.method === 'GET' && path === '/api/me/privacy-consent') return json({ accepted: true, required: false });
-        if (request.method === 'GET' && path === '/api/me/2fa') return json({ enabled: false, remainingBackupCodes: 0 });
-        if (request.method === 'GET' && path === '/api/me/sessions') return json({ sessions: [] });
         if (request.method === 'GET' && path === '/api/blocks') return json({ users: [] });
         if (request.method === 'GET' && path === '/api/bookmarks') return json({ posts: [], shorts: [] });
         if (request.method === 'GET' && path === '/api/me/private/requests') return json({ requests: [] });
         if (request.method === 'GET' && path === '/api/me/private-photos') return json({ photos: [] });
         if (request.method === 'GET' && path === '/api/remembered') return json({ accounts: [] });
         if (request.method === 'GET' && path === '/api/music') return json({ tracks: [] });
-        if (request.method === 'GET' && path === '/api/games/catalog') return json({ games: [] });
-        if (request.method === 'GET' && path === '/api/games/leaderboard') return json({ entries: [] });
         if (request.method === 'GET' && path === '/api/support') return json({ user: null });
         if (request.method === 'GET' && path === '/api/me/ai-consent') return json({ accepted: true, required: false });
         if (request.method === 'GET' && /^\/api\/posts\/[^/]+\/comments$/.test(path)) return json({ comments: [] });
         if (request.method === 'GET' && /^\/api\/shorts\/[^/]+\/comments$/.test(path)) return json({ comments: [] });
         if (request.method === 'GET' && /^\/api\/users\/[^/]+\/private$/.test(path)) return json({ status: 'none', photos: [] });
         if (request.method === 'GET' && /^\/api\/chat-preferences\//.test(path)) return json({ muted: false, pinned: false, unread: 0 });
-        if (request.method === 'POST' && ['/api/me/activity', '/api/me/privacy-consent', '/api/me/ai-consent'].includes(path)) return json({ ok: true });
+        if (request.method === 'POST' && ['/api/me/activity', '/api/me/ai-consent'].includes(path)) return json({ ok: true });
         return json({ error: 'Máy chủ ảnh/video đang ngoại tuyến. Đăng nhập và nhắn tin vẫn sử dụng được.', offline: true }, 503);
     }
 }

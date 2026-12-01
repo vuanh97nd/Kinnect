@@ -3,7 +3,7 @@ plugins {
  id 'com.google.gms.google-services' version '4.4.2'
 }
 def repo = rootDir.toPath().resolve('../..').normalize().toFile()
-layout.buildDirectory = file(System.getProperty('kinnect.buildDir') ?: "${repo}/android/build/play-fcm-b154")
+layout.buildDirectory = file(System.getProperty('kinnect.buildDir') ?: "${repo}/android/build/play-fcm-b155")
 def mainManifestFile = file("${repo}/android/app/src/main/AndroidManifest.xml")
 def directManifestDir = file("${repo}/android/build/direct-gradle")
 def directManifestFile = new File(directManifestDir, 'AndroidManifest.xml')
@@ -60,7 +60,7 @@ android {
  namespace 'app.kinnect.live'
  compileSdk 36
  buildToolsVersion '36.0.0'
- defaultConfig { applicationId 'app.kinnect.live'; minSdk 26; targetSdk 36; versionCode 154; versionName '1.2.41' }
+ defaultConfig { applicationId 'app.kinnect.live'; minSdk 26; targetSdk 36; versionCode 155; versionName '1.2.42' }
  signingConfigs {
   debug { storeFile file("${repo}/android/debug.keystore"); storePassword 'android'; keyAlias 'androiddebugkey'; keyPassword 'android' }
   release {

@@ -118,7 +118,7 @@ export async function basicDirectory({request,env,client,user,json,runBackground
   const person=(await client.query('SELECT * FROM kinnect_core.users WHERE id=$1 AND suspended=0',[match[1]])).rows[0];
   return person?json({user:render(person)}):json({error:'Không tìm thấy người dùng.'},404);
  }
- const q=(url.searchParams.get('q')||'').toLowerCase();
+ const q=(url.searchParams.get('q')||'').trim().replace(/^@+/,'').toLowerCase();
  if(path==='/api/friend-suggestions')return json({users:[]});
  if(path==='/api/friend-requests'){
   const peerIds=[...new Set(friends.filter(f=>f.status==='pending').map(f=>f.low_id===user.id?f.high_id:f.low_id))].filter(id=>id!==user.id);
@@ -134,30 +134,59 @@ export async function basicDirectory({request,env,client,user,json,runBackground
   const people=peerRows.filter(r=>!q||[r.name,r.username].some(s=>String(s||'').toLowerCase().includes(q)));
   return json({users:people.map(render),filterVersion:2});
  }
- const rows=(await client.query('SELECT * FROM kinnect_core.users WHERE suspended=0 AND NOT(id=ANY($1::text[])) ORDER BY created DESC LIMIT 500',[excluded])).rows;
+ const validCoord=(val,max)=>{
+  if(val===null||val===undefined||val==='')return null;
+  const n=Number(val);
+  return Number.isFinite(n)&&Math.abs(n)<=max?n:null;
+ };
+ const LOCATION_TTL_MS=24*60*60*1000;
+ const isNearby=url.searchParams.get('nearby')==='1';
+ let myLat=null,myLng=null;
+ if(isNearby){
+  const myRow=(await client.query('SELECT profile FROM kinnect_core.users WHERE id=$1',[user.id])).rows[0];
+  const mp=myRow?.profile||{};
+  myLat=validCoord(mp.latitude,90);
+  myLng=validCoord(mp.longitude,180);
+  const myLocAt=Number(mp.location_at||0);
+  const myNearbyOn=mp.nearby_enabled!==undefined?Boolean(mp.nearby_enabled):Boolean(mp.show_distance);
+  if(!myNearbyOn||myLat===null||myLng===null||!myLocAt||(Date.now()-myLocAt)>LOCATION_TTL_MS){
+   return json({users:[],locationRequired:true,filterVersion:2});
+  }
+ }
+ const sqlRows=isNearby
+  ?"SELECT * FROM kinnect_core.users WHERE suspended=0 AND id<>$1 AND NOT(id=ANY($2::text[])) AND (profile->>'latitude') IS NOT NULL AND (profile->>'longitude') IS NOT NULL ORDER BY created DESC LIMIT 500"
+  :"SELECT * FROM kinnect_core.users WHERE suspended=0 AND id<>$1 AND NOT(id=ANY($2::text[])) ORDER BY created DESC LIMIT 500";
+ const rows=(await client.query(sqlRows,[user.id,excluded])).rows;
  let people=rows.filter(r=>r.id!==user.id&&(!q||[r.name,r.username].some(s=>String(s||'').toLowerCase().includes(q))));
  people=people.filter(r=>r.profile?.discoverable!==0&&r.profile?.discoverable!==false);
  if(url.searchParams.get('following')==='1')people=people.filter(r=>following.includes(r.id));
- if(url.searchParams.get('nearby')==='1'){
-  const myRow=rows.find(r=>r.id===user.id);
-  const myLat=Number(myRow?.profile?.latitude),myLng=Number(myRow?.profile?.longitude);
-  const radiusKm=Number(url.searchParams.get('radius')||0);
-  const hasMyCoords=Number.isFinite(myLat)&&Number.isFinite(myLng);
-  const distKm=(lat1,lng1,lat2,lng2)=>{
+ if(url.searchParams.get('sort')==='active'){
+  const nowActive=Date.now();
+  people=people.filter(r=>r.profile?.show_activity&&(nowActive-Number(r.profile?.last_active||0)<90000));
+ }
+ if(isNearby){
+  const rawRad=Number(url.searchParams.get('radius'));
+  const radiusKm=Number.isFinite(rawRad)&&rawRad>0?Math.min(500,Math.max(1,rawRad)):50;
+  const distKmRaw=(lat1,lng1,lat2,lng2)=>{
    const toRad=d=>d*Math.PI/180,R=6371;
    const dLat=toRad(lat2-lat1),dLng=toRad(lng2-lng1);
    const a=Math.sin(dLat/2)**2+Math.cos(toRad(lat1))*Math.cos(toRad(lat2))*Math.sin(dLng/2)**2;
-   return Math.round(2*R*Math.atan2(Math.sqrt(a),Math.sqrt(1-a))*10)/10;
+   return 2*R*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
   };
-  people=people.filter(r=>r.profile?.show_distance!==0&&r.profile?.show_distance!==false);
-  if(hasMyCoords){
-   people=people.map(r=>{
-    const lat=Number(r.profile?.latitude),lng=Number(r.profile?.longitude);
-    if(Number.isFinite(lat)&&Number.isFinite(lng))return{...r,_distanceKm:distKm(myLat,myLng,lat,lng)};
-    return r;
-   }).filter(r=>!radiusKm||r._distanceKm===undefined||r._distanceKm<=radiusKm);
-   people.sort((a,b)=>(a._distanceKm??999999)-(b._distanceKm??999999));
-  }
+  const nowTs=Date.now();
+  people=people.map(r=>{
+   const cp=r.profile||{};
+   const candNearby=cp.nearby_enabled!==undefined?Boolean(cp.nearby_enabled):Boolean(cp.show_distance);
+   if(!candNearby)return null;
+   const lat=validCoord(cp.latitude,90),lng=validCoord(cp.longitude,180);
+   const locAt=Number(cp.location_at||0);
+   if(lat===null||lng===null||!locAt||(nowTs-locAt)>LOCATION_TTL_MS)return null;
+   const rawDist=distKmRaw(myLat,myLng,lat,lng);
+   if(!Number.isFinite(rawDist)||rawDist>radiusKm)return null;
+   const showDist=cp.show_distance!==0&&cp.show_distance!==false;
+   return {...r,_rawDist:rawDist,...(showDist?{_distanceKm:Math.round(rawDist*10)/10}:{})};
+  }).filter(Boolean);
+  people.sort((a,b)=>(a._rawDist-b._rawDist)||(Number(b.created)-Number(a.created)));
  }
  const ranges=[['age','age'],['Weight','weight'],['Height','height']];
  for(const[key,column]of ranges){const cap=key==='age'?'Age':key,min=Number(url.searchParams.get('min'+cap)||0),max=Number(url.searchParams.get('max'+cap)||0);if(min||max)people=people.filter(r=>{const p=render(r),v=Number(p[column]);return v>0&&(!min||v>=min)&&(!max||v<=max);});}

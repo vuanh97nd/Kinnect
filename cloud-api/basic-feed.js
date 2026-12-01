@@ -205,18 +205,23 @@ export async function basicFeed({ request, env, client, user, json, runBackgroun
 export async function syncFeed(request, client, json) {
     if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
     const raw = await request.text(); if (raw.length > 1048576) return json({ error: 'Too large' }, 413);
-    let rows, videos = []; try { const payload = JSON.parse(raw); rows = Array.isArray(payload) ? payload : payload.posts; videos = Array.isArray(payload) ? [] : payload.videos || []; } catch { return json({ error: 'Invalid JSON' }, 400); }
+    let payload, rows, videos = []; try { payload = JSON.parse(raw); rows = Array.isArray(payload) ? payload : payload.posts; videos = Array.isArray(payload) ? [] : payload.videos || []; } catch { return json({ error: 'Invalid JSON' }, 400); }
+    const fullSync = !Array.isArray(payload) && payload?.fullSync === true;
     if (!Array.isArray(rows) || rows.length > 1000 || rows.some(p => typeof p.id !== 'string' || typeof p.user_id !== 'string' || typeof p.body !== 'string' || !Number.isSafeInteger(p.created) || !['public', 'followers'].includes(p.visibility))) return json({ error: 'Invalid snapshot' }, 400);
     if (!Array.isArray(videos) || videos.length > 1000 || videos.some(v => typeof v.id !== 'string' || typeof v.user_id !== 'string' || !Number.isSafeInteger(v.created))) return json({ error: 'Invalid video snapshot' }, 400);
     await client.query('BEGIN'); try {
         if (rows.length) {
             await client.query('INSERT INTO kinnect_core.feed_snapshot(id,author_id,body,visibility,hidden,created,data) SELECT * FROM UNNEST($1::text[],$2::text[],$3::text[],$4::text[],$5::integer[],$6::bigint[],$7::jsonb[]) ON CONFLICT(id) DO UPDATE SET body=excluded.body,visibility=excluded.visibility,hidden=excluded.hidden,data=excluded.data', [rows.map(p => p.id), rows.map(p => p.user_id), rows.map(p => p.body), rows.map(p => p.visibility), rows.map(p => p.hidden ? 1 : 0), rows.map(p => p.created), rows.map(p => JSON.stringify(p))]);
         }
-        await client.query('UPDATE kinnect_core.feed_snapshot SET hidden=1 WHERE NOT(id=ANY($1::text[]))', [rows.map(p => p.id)]);
+        if (fullSync && rows.length) {
+            await client.query('UPDATE kinnect_core.feed_snapshot SET hidden=1 WHERE NOT(id=ANY($1::text[]))', [rows.map(p => p.id)]);
+        }
         if (videos.length) {
             await client.query('INSERT INTO kinnect_core.video_snapshot(id,author_id,hidden,created,data) SELECT * FROM UNNEST($1::text[],$2::text[],$3::integer[],$4::bigint[],$5::jsonb[]) ON CONFLICT(id) DO UPDATE SET hidden=excluded.hidden,data=excluded.data', [videos.map(v => v.id), videos.map(v => v.user_id), videos.map(v => v.hidden ? 1 : 0), videos.map(v => v.created), videos.map(v => JSON.stringify(v))]);
         }
-        await client.query('UPDATE kinnect_core.video_snapshot SET hidden=1 WHERE NOT(id=ANY($1::text[]))', [videos.map(v => v.id)]);
+        if (fullSync && videos.length) {
+            await client.query('UPDATE kinnect_core.video_snapshot SET hidden=1 WHERE NOT(id=ANY($1::text[]))', [videos.map(v => v.id)]);
+        }
         await client.query('COMMIT');
     } catch (e) { await client.query('ROLLBACK'); throw e; }
     return json({ ok: true, count: rows.length });
@@ -283,6 +288,25 @@ export async function basicVideos({ request, env, client, user, json, runBackgro
                 return json({ ok: true, comment: { ...comment, author: profile(user, true) } }, 201);
             }
         }
+    }
+    if (url.pathname === '/api/shorts' && request.method === 'POST') {
+        const raw = await request.text(); if (raw.length > 26 * 1024 * 1024) return json({ error: 'Video quá lớn.' }, 413);
+        let b; try { b = JSON.parse(raw || '{}'); } catch { return json({ error: 'Invalid JSON' }, 400); }
+        const caption = typeof b.caption === 'string' ? b.caption.trim().slice(0, 500) : (typeof b.body === 'string' ? b.body.trim().slice(0, 500) : '');
+        const videoInput = typeof b.video === 'string' ? b.video.trim() : (typeof b.video?.data === 'string' ? b.video.data.trim() : (typeof b.media?.data === 'string' ? b.media.data.trim() : ''));
+        const m = videoInput.match(/^data:(video\/[a-z0-9.+-]+);base64,([A-Za-z0-9+/=]+)$/i);
+        if (!m) return json({ error: 'Chọn video hợp lệ.' }, 400);
+        if (!env?.MEDIA_BUCKET) return json({ error: 'Kho lưu trữ media chưa sẵn sàng.' }, 503);
+        const mediaType = m[1].toLowerCase();
+        const bin = atob(m[2]); const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++)bytes[i] = bin.charCodeAt(i);
+        if (!bytes.length || bytes.length > 20 * 1024 * 1024) return json({ error: 'Video vượt quá giới hạn dung lượng.' }, 413);
+        const id = randomUUID(), now = Date.now();
+        await env.MEDIA_BUCKET.put('shorts/' + id, bytes, { httpMetadata: { contentType: mediaType } });
+        const data = { id, user_id: user.id, caption, body: caption, created: now, likesBy: [], comments: [], media_type: mediaType };
+        await client.query('INSERT INTO kinnect_core.video_snapshot(id,author_id,hidden,created,data) VALUES($1,$2,0,$3,$4::jsonb)', [id, user.id, now, JSON.stringify(data)]);
+        const { likesBy, ...pubData } = data;
+        return json({ ok: true, id, short: { ...pubData, video: '/api/shorts/' + id + '/video', created: now, likes: 0, liked: false, author: profile(user, true) } }, 201);
     }
     if (url.pathname !== '/api/shorts' || request.method !== 'GET') return null;
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get('limit') || 25) || 25));
