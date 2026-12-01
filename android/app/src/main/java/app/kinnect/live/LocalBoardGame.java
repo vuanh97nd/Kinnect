@@ -176,7 +176,7 @@ abstract class LocalBoardGame {
     @Override boolean act(JSONObject action) {
       if (!"move".equals(action.optString("kind")) || winner != PLAYING) return false;
       int from = square(action.optString("from")), to = square(action.optString("to"));
-      if (from < 0 || to < 0 || board[from] * side() <= 0 || !canMove(from, to)) return false;
+      if (from < 0 || to < 0 || board[from] * side() <= 0 || !legalMove(from, to, side())) return false;
       play(new Move(from, to));
       return true;
     }
@@ -227,7 +227,11 @@ abstract class LocalBoardGame {
       Integer seen = repetitions.get(key);
       int count = seen == null ? 1 : seen + 1;
       repetitions.put(key, count);
-      if (count >= 3 || quietMoves >= 100 || moves(side()).isEmpty()) winner = -1;
+      if (count >= 3 || quietMoves >= 100) {
+        winner = -1;
+        return;
+      }
+      if (moves(side()).isEmpty()) winner = inCheck(side()) ? (1 - turn) : -1;
     }
 
     private String position() { return Arrays.toString(board) + turn; }
@@ -239,11 +243,22 @@ abstract class LocalBoardGame {
       return 14 - Math.abs(2 * (sq / 8) - 7) - Math.abs(2 * (sq % 8) - 7);
     }
 
+    private boolean legalMove(int from, int to, int side) {
+      if (!canMove(from, to)) return false;
+      int piece = board[from], captured = board[to];
+      board[from] = 0;
+      board[to] = promoted(piece, to);
+      boolean safe = !inCheck(side);
+      board[from] = piece;
+      board[to] = captured;
+      return safe;
+    }
+
     private List<Move> moves(int side) {
       List<Move> result = new ArrayList<>();
       for (int from = 0; from < 64; from++) {
         if (board[from] * side <= 0) continue;
-        for (int to = 0; to < 64; to++) if (canMove(from, to)) result.add(new Move(from, to));
+        for (int to = 0; to < 64; to++) if (legalMove(from, to, side)) result.add(new Move(from, to));
       }
       return result;
     }
@@ -273,11 +288,15 @@ abstract class LocalBoardGame {
     }
 
     private boolean inCheck() {
-      int ownKing = side() * KING;
+      return inCheck(side());
+    }
+
+    private boolean inCheck(int s) {
+      int ownKing = s * KING;
       for (int to = 0; to < board.length; to++) {
         if (board[to] != ownKing) continue;
         for (int from = 0; from < board.length; from++) {
-          if (board[from] * side() < 0 && canMove(from, to)) return true;
+          if (board[from] * s < 0 && canMove(from, to)) return true;
         }
       }
       return false;

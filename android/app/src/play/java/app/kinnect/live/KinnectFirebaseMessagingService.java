@@ -137,6 +137,8 @@ public final class KinnectFirebaseMessagingService extends FirebaseMessagingServ
         from.put("name", data.get("callerName") != null ? data.get("callerName") : "Kinnect");
         callPayload.put("from", from);
         new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+          if (!callId.isEmpty() && NativeCallEnds.contains(callId))
+            return;
           boolean sameCall = KinnectService.pendingIncoming != null
               && callId.equals(KinnectService.pendingIncoming.optString("callId"));
           if (KinnectService.pendingIncoming != null && !sameCall && KinnectService.isPendingAcceptFresh())

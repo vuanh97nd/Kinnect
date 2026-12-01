@@ -14,8 +14,9 @@ import org.json.JSONObject;
 public final class NativeApi {
 
   public static final NativeApi shared = new NativeApi();
-  private final ExecutorService executor = Executors.newFixedThreadPool(3);
+  private final ExecutorService executor = Executors.newFixedThreadPool(6);
   private final Handler main = new Handler(Looper.getMainLooper());
+  private volatile boolean fallbackAuthenticated = false;
 
   private static final class Snapshot {
     final String etag, body;
@@ -46,6 +47,7 @@ public final class NativeApi {
   public void setPersistSession(boolean persist) {
     persistSession = persist;
   }
+
   private AppCache diskCache;
   private android.content.Context appContext;
   private final ExecutorService mediaCacheExecutor = Executors.newSingleThreadExecutor();
@@ -498,6 +500,7 @@ public final class NativeApi {
   public synchronized void clearTransientSession() {
     cookie = "";
     device = "";
+    fallbackAuthenticated = false;
     originSwitchAuthRequired = false;
     epoch++;
     snapshots.clear();
@@ -509,6 +512,7 @@ public final class NativeApi {
       diskCache.clear();
     cookie = "";
     device = "";
+    fallbackAuthenticated = false;
     persistSession = true;
     originSwitchAuthRequired = false;
     if (sessions != null)
@@ -1041,8 +1045,11 @@ public final class NativeApi {
                   next = "";
                 sessionChanged |= !cookie.equals(next);
                 cookie = next;
-                if (!next.isEmpty())
+                if (!next.isEmpty()) {
                   originSwitchAuthRequired = false;
+                  if (ServerConfig.FALLBACK_ORIGIN.equals(origin))
+                    fallbackAuthenticated = true;
+                }
                 if (sessions != null && !ServerConfig.FALLBACK_ORIGIN.equals(origin))
                   sessions.save(origin, persistSession ? cookie : "");
               }
@@ -1267,7 +1274,7 @@ public final class NativeApi {
   }
 
   private synchronized void switchBackToPrimary() {
-    if (!origin.equals(ServerConfig.FALLBACK_ORIGIN))
+    if (!origin.equals(ServerConfig.FALLBACK_ORIGIN) || fallbackAuthenticated)
       return;
     origin = ServerConfig.DEFAULT_ORIGIN;
     epoch++;
@@ -1301,7 +1308,9 @@ public final class NativeApi {
         || path.startsWith("/api/shorts/") || path.startsWith("/music/"));
   }
 
-  /** Stream large authenticated media directly to an OutputStream (up to 100 MB). */
+  /**
+   * Stream large authenticated media directly to an OutputStream (up to 100 MB).
+   */
   public void downloadToStream(String path, java.util.concurrent.Callable<OutputStream> opener,
       DownloadCallback callback) {
     final String server = origin, session = cookie, dev = device;
@@ -1389,7 +1398,7 @@ public final class NativeApi {
         session = cookie;
     final int revision = epoch;
     final String scope = cacheScope();
-    executor.execute(() -> {
+    mediaCacheExecutor.execute(() -> {
       if (fixtureEnabled) {
         final byte[] fixtureBytes = fixtureImageBytes(path);
         main.post(() -> {

@@ -1951,21 +1951,20 @@ public class MainActivity extends Activity {
     groupRow(end, "log_out", I18n.t("Đăng xuất"), true,
         () -> confirm(I18n.t("Đăng xuất khỏi Kinnect?"), I18n.t("Đăng xuất"), () -> {
           KinnectFirebaseMessagingService.unregisterTokenFromServer(this, () -> {
-            if (isDestroyed())
-              return;
-            request("POST", "/api/logout", json(), data -> {
-              if (calls != null) {
-                calls.close();
-                calls = null;
-              }
-              KinnectService.stop(this);
-              clearClientSessionCaches();
-              mediaCallGate.clear();
-              mediaCallBlocked = false;
-              me = null;
-              intro();
-            });
           });
+          api.call("POST", "/api/logout", json(), (d, e, s) -> {
+          });
+          if (calls != null) {
+            calls.close();
+            calls = null;
+          }
+          KinnectService.stop(this);
+          api.clear();
+          clearClientSessionCaches();
+          mediaCallGate.clear();
+          mediaCallBlocked = false;
+          me = null;
+          intro();
         }));
     TextView foot = label(I18n.t("Kinnect · Kết nối theo cách của bạn."), 12, MUTED);
     foot.setGravity(Gravity.CENTER);
@@ -8296,7 +8295,9 @@ public class MainActivity extends Activity {
     final View loading = UiMotion.shortsSkeleton(this);
     stage.addView(loading, new FrameLayout.LayoutParams(-1, -1));
     stage.addView(reelTabs(), new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+    final boolean[] loaded = { false };
     cachedRequest(shortsFollowing ? "/api/shorts?feed=following" : "/api/shorts", data -> {
+      loaded[0] = true;
       shortRows = orderedShorts(data.optJSONArray("shorts"));
       if (shortRows == null || shortRows.length() == 0) {
         stage.removeView(loading);
@@ -8321,6 +8322,20 @@ public class MainActivity extends Activity {
       }
       showShort(0);
     }, () -> {
+      if (!loaded[0] && loading.getParent() == stage && !isFinishing() && !isDestroyed()) {
+        stage.removeView(loading);
+        LinearLayout errBox = column();
+        errBox.setGravity(Gravity.CENTER_HORIZONTAL);
+        TextView msg = label(I18n.t("Chưa tải được video. Hãy thử lại."), 15, WHITE);
+        msg.setGravity(Gravity.CENTER);
+        msg.setPadding(0, 0, 0, dp(16));
+        errBox.addView(msg);
+        LinearLayout retry = authButton("refresh_cw", "Thử lại", true, false, 1);
+        retry.setPadding(dp(20), 0, dp(20), 0);
+        retry.setOnClickListener(v -> shorts());
+        errBox.addView(retry, new LinearLayout.LayoutParams(-2, Math.max(dp(46), UiMetrics.dpRaw(this, 48))));
+        stage.addView(errBox, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+      }
     });
   }
 
@@ -9736,7 +9751,6 @@ public class MainActivity extends Activity {
   protected void onStop() {
     super.onStop();
     leftForeground = true;
-    KinnectService.appVisible = false;
 
     stopAdminPlayer();
     if (shortVideo != null)
@@ -13248,6 +13262,7 @@ public class MainActivity extends Activity {
       final android.app.Dialog[] dlgRef = { null };
       final boolean[] joiningCall = { false };
       final boolean[] pendingGroupJoin = { false };
+      final boolean[] joinRequested = { false };
       final Runnable resizeGroupSheet = () -> {
         android.app.Dialog d = dlgRef[0];
         if (d == null || d.getWindow() == null || isFinishing() || isDestroyed())
@@ -13288,6 +13303,7 @@ public class MainActivity extends Activity {
               if (pendingGroupJoin[0] && groupRtc[0] != null && !joinedCall[0] && dlgRef[0] != null
                   && dlgRef[0].isShowing()) {
                 pendingGroupJoin[0] = false;
+                joinRequested[0] = true;
                 KinnectService.send(NativeSocket.json("type", "group-call-join", "groupId", gid, "mode", mode));
               }
             });
@@ -13437,6 +13453,7 @@ public class MainActivity extends Activity {
             resizeGroupSheet.run();
             if (KinnectService.isReady()) {
               pendingGroupJoin[0] = false;
+              joinRequested[0] = true;
               KinnectService.send(NativeSocket.json("type", "group-call-join", "groupId", gid, "mode", mode));
             } else {
               pendingGroupJoin[0] = true;
@@ -13472,9 +13489,10 @@ public class MainActivity extends Activity {
         joiningCall[0] = false;
         pendingGroupJoin[0] = false;
         cleanupGroupMedia.run();
-        if (joinedCall[0]) {
+        if (joinedCall[0] || joinRequested[0]) {
           KinnectService.send(NativeSocket.json("type", "group-call-leave", "groupId", gid));
           joinedCall[0] = false;
+          joinRequested[0] = false;
         }
         if (dlgRef[0] != null)
           dlgRef[0].dismiss();
@@ -13495,9 +13513,10 @@ public class MainActivity extends Activity {
           groupCallDialog = null;
         KinnectService.unlisten(listener);
         cleanupGroupMedia.run();
-        if (joinedCall[0]) {
+        if (joinedCall[0] || joinRequested[0]) {
           KinnectService.send(NativeSocket.json("type", "group-call-leave", "groupId", gid));
           joinedCall[0] = false;
+          joinRequested[0] = false;
         }
       });
     });
@@ -13855,6 +13874,7 @@ public class MainActivity extends Activity {
   private LinearLayout chatReplyBanner = null;
   private EditText chatActiveInput = null;
   private boolean chatHasMore = false;
+  private boolean chatLoadingOlder = false;
   private String chatNextCursor = "";
   private List<JSONObject> chatOlderMessages = new ArrayList<>();
 
@@ -14079,6 +14099,7 @@ public class MainActivity extends Activity {
     chatReplyTarget = null;
     chatOlderMessages = new ArrayList<>();
     chatHasMore = false;
+    chatLoadingOlder = false;
     chatNextCursor = "";
     chatPendingReload = false;
     chatInitialScroll = true;
@@ -14251,9 +14272,13 @@ public class MainActivity extends Activity {
       public void afterTextChanged(android.text.Editable editable) {
         int cursor = input.getSelectionStart();
         String text = editable.toString();
-        int at = cursor < 0 ? -1 : text.lastIndexOf('@', Math.max(0, cursor - 1));
-        if (at < 0 || at > 0 && !Character.isWhitespace(text.charAt(at - 1))
-            || text.substring(at + 1, Math.max(at + 1, cursor)).contains(" ")) {
+        if (cursor <= 0 || cursor > text.length()) {
+          popup.dismiss();
+          return;
+        }
+        int at = text.lastIndexOf('@', cursor - 1);
+        if (at < 0 || at >= cursor || (at > 0 && !Character.isWhitespace(text.charAt(at - 1)))
+            || text.substring(at + 1, cursor).contains(" ")) {
           popup.dismiss();
           return;
         }
@@ -14434,22 +14459,26 @@ public class MainActivity extends Activity {
       LinearLayout nextList = column();
       if (chatHasMore && !chatNextCursor.isEmpty()) {
         final String beforeCursor = chatNextCursor;
-        nextList.addView(button(I18n.t("Xem tin nhắn cũ hơn"),
-            () -> request("GET", path + "?limit=50&before=" + encode(beforeCursor), null, olderData -> {
-              JSONArray older = olderData.optJSONArray("messages");
-              chatHasMore = olderData.optBoolean("hasMore");
-              String rawNextCur = olderData.optString("nextCursor", "");
-              chatNextCursor = "null".equals(rawNextCur) ? "" : rawNextCur;
-              if (older != null && older.length() > 0) {
-                List<JSONObject> merged = new ArrayList<>();
-                for (int oi = 0; oi < older.length(); oi++)
-                  merged.add(older.optJSONObject(oi));
-                merged.addAll(chatOlderMessages);
-                chatOlderMessages = merged;
-                lastMessages = "";
-                loadChat(path, list, scroll, group, other);
-              }
-            })));
+        nextList.addView(button(I18n.t("Xem tin nhắn cũ hơn"), () -> {
+          if (chatLoadingOlder)
+            return;
+          chatLoadingOlder = true;
+          request("GET", path + "?limit=50&before=" + encode(beforeCursor), null, olderData -> {
+            JSONArray older = olderData.optJSONArray("messages");
+            chatHasMore = olderData.optBoolean("hasMore");
+            String rawNextCur = olderData.optString("nextCursor", "");
+            chatNextCursor = "null".equals(rawNextCur) ? "" : rawNextCur;
+            if (older != null && older.length() > 0) {
+              List<JSONObject> merged = new ArrayList<>();
+              for (int oi = 0; oi < older.length(); oi++)
+                merged.add(older.optJSONObject(oi));
+              merged.addAll(chatOlderMessages);
+              chatOlderMessages = merged;
+              lastMessages = "";
+              loadChat(path, list, scroll, group, other);
+            }
+          }, () -> chatLoadingOlder = false);
+        }));
       }
       JSONObject aiInfo = data.optJSONObject("aiSupport");
       if (!group && aiInfo != null && aiInfo.optBoolean("available")) {

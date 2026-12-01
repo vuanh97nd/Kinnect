@@ -2429,7 +2429,24 @@ public final class StudioActivity extends Activity implements Choreographer.Fram
         music.start();
       }
     } catch (Exception e) {
+      recording = false;
       releaseRecorder();
+      if (output != null) {
+        deleteIfCacheFile(output);
+        output = null;
+      }
+      shutter.setRecording(false);
+      timer.setVisibility(View.INVISIBLE);
+      rail.setVisibility(View.VISIBLE);
+      modeTabs.setVisibility(View.VISIBLE);
+      if (creativeBar != null)
+        creativeBar.setVisibility(View.VISIBLE);
+      if (flipButton != null)
+        flipButton.setVisibility(View.VISIBLE);
+      if (galleryAction != null)
+        galleryAction.setVisibility(View.VISIBLE);
+      if (musicLabel != null)
+        musicLabel.setVisibility(View.VISIBLE);
       Toast.makeText(this, I18n.t("Không bắt đầu quay được trên máy này."), Toast.LENGTH_LONG).show();
     }
   }

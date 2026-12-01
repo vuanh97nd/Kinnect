@@ -26,6 +26,7 @@ final class MediaImageLoader {
   private static final int TAG_MEDIA_KEY = 0x7f0f0042;
   private static final int TAG_MEDIA_TOKEN = 0x7f0f0043;
   private static final java.util.concurrent.atomic.AtomicLong NEXT_TOKEN = new java.util.concurrent.atomic.AtomicLong(1L);
+  private static final java.util.concurrent.atomic.AtomicLong CACHE_EPOCH = new java.util.concurrent.atomic.AtomicLong(1L);
   private static final Set<String> ACTIVE_PREFETCHES = Collections.synchronizedSet(new HashSet<>());
 
   private static final class Holder {
@@ -84,6 +85,7 @@ final class MediaImageLoader {
   }
 
   static void clear() {
+    CACHE_EPOCH.incrementAndGet();
     Holder.MEMORY_CACHE.evictAll();
     ACTIVE_PREFETCHES.clear();
   }
@@ -129,17 +131,26 @@ final class MediaImageLoader {
     target.setAlpha(1f);
     target.setImageDrawable(null);
 
+    final long epoch = CACHE_EPOCH.get();
     final java.util.concurrent.atomic.AtomicBoolean networkApplied = new java.util.concurrent.atomic.AtomicBoolean(false);
     final Runnable fetchNetwork = () -> api.image(path, bytes -> {
-      if (bytes == null || activity.isDestroyed() || (stillValid != null && !stillValid.isValid())) return;
+      if (bytes == null || CACHE_EPOCH.get() != epoch || activity.isDestroyed()
+          || (stillValid != null && !stillValid.isValid()))
+        return;
       if (!Long.valueOf(token).equals(target.getTag(TAG_MEDIA_TOKEN))) return;
       Holder.DECODE_EXECUTOR.execute(() -> {
+        if (CACHE_EPOCH.get() != epoch) return;
         final Bitmap netBitmap = decodeSampledBitmap(bytes, maxDimPx);
         if (netBitmap == null) return;
+        if (CACHE_EPOCH.get() != epoch) {
+          netBitmap.recycle();
+          return;
+        }
         Holder.MEMORY_CACHE.put(key, netBitmap);
         networkApplied.set(true);
         Holder.MAIN_HANDLER.post(() -> {
-          if (!activity.isDestroyed() && (stillValid == null || stillValid.isValid())
+          if (CACHE_EPOCH.get() == epoch && !activity.isDestroyed()
+              && (stillValid == null || stillValid.isValid())
               && key.equals(target.getTag(TAG_MEDIA_KEY))
               && Long.valueOf(token).equals(target.getTag(TAG_MEDIA_TOKEN))) {
             applyBitmap(activity, target, netBitmap, false);
@@ -231,28 +242,37 @@ final class MediaImageLoader {
   private static boolean prefetchOne(final NativeApi api, final String path, final int maxDimPx) {
     if (path == null || !path.startsWith("/") || path.contains("..")) return false;
     final String key = cacheKey(api, path, maxDimPx);
+    final long epoch = CACHE_EPOCH.get();
     if (Holder.MEMORY_CACHE.get(key) != null || !ACTIVE_PREFETCHES.add(key)) return false;
     try {
       Holder.DECODE_EXECUTOR.execute(() -> {
         boolean handedOff = false;
         try {
+          if (CACHE_EPOCH.get() != epoch) return;
           byte[] saved = api.cachedImage(path);
           if (saved != null) {
             Bitmap bmp = decodeSampledBitmap(saved, maxDimPx);
-            if (bmp != null) Holder.MEMORY_CACHE.put(key, bmp);
+            if (bmp != null) {
+              if (CACHE_EPOCH.get() == epoch) Holder.MEMORY_CACHE.put(key, bmp);
+              else bmp.recycle();
+            }
             return;
           }
           handedOff = true;
           api.image(path, bytes -> {
-            if (bytes == null) {
+            if (bytes == null || CACHE_EPOCH.get() != epoch) {
               ACTIVE_PREFETCHES.remove(key);
               return;
             }
             try {
               Holder.DECODE_EXECUTOR.execute(() -> {
                 try {
+                  if (CACHE_EPOCH.get() != epoch) return;
                   Bitmap bmp = decodeSampledBitmap(bytes, maxDimPx);
-                  if (bmp != null) Holder.MEMORY_CACHE.put(key, bmp);
+                  if (bmp != null) {
+                    if (CACHE_EPOCH.get() == epoch) Holder.MEMORY_CACHE.put(key, bmp);
+                    else bmp.recycle();
+                  }
                 } catch (Throwable ignored) {
                 } finally {
                   ACTIVE_PREFETCHES.remove(key);

@@ -59,8 +59,8 @@ public final class IncomingCallActivity extends Activity {
     if (isDebug && getIntent() != null && getIntent().getBooleanExtra("ui_review_fixture", false)) {
       NativeApi.enableFixture(this, true);
     }
-    JSONObject m = KinnectService.pendingIncoming;
-    if (m == null && getIntent() != null) {
+    JSONObject m = null;
+    if (getIntent() != null) {
       String extraPayload = getIntent().getStringExtra("callPayload");
       if (extraPayload != null && !extraPayload.isEmpty()) {
         try {
@@ -75,6 +75,9 @@ public final class IncomingCallActivity extends Activity {
         } catch (Exception ignored) {
         }
       }
+    }
+    if (m == null) {
+      m = KinnectService.pendingIncoming;
     }
     if (m == null && isDebug && NativeApi.isFixtureEnabled()) {
       try {
@@ -102,10 +105,6 @@ public final class IncomingCallActivity extends Activity {
     if (i == null)
       return;
     setIntent(i);
-    if ("accept".equals(i.getAction())) {
-      accept();
-      return;
-    }
     String extraPayload = i.getStringExtra("callPayload");
     if (extraPayload != null && !extraPayload.isEmpty()) {
       try {
@@ -114,13 +113,18 @@ public final class IncomingCallActivity extends Activity {
         String cid = parsed.optString("callId");
         if (cid.isEmpty() || !NativeCallEnds.contains(cid)) {
           KinnectService.pendingIncoming = parsed;
-          for (Animator a : animators)
-            a.cancel();
-          animators.clear();
-          build(parsed);
+          if (!"accept".equals(i.getAction())) {
+            for (Animator a : animators)
+              a.cancel();
+            animators.clear();
+            build(parsed);
+          }
         }
       } catch (Exception ignored) {
       }
+    }
+    if ("accept".equals(i.getAction())) {
+      accept();
     }
   }
 

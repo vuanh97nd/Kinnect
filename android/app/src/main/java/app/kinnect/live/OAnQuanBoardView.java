@@ -197,6 +197,8 @@ final class OAnQuanBoardView extends View implements GameActivity.LocalTwoPlayer
         postDelayed(sowTick, 115L);
         return;
       }
+      if (handCount > 0)
+        return;
     }
 
     int next = (animIdx + animDir + 12) % 12;

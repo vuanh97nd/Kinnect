@@ -11,6 +11,7 @@ public final class PlayStoreBilling implements StoreBilling, PurchasesUpdatedLis
   this.ids=nextIds;this.account=user;this.events=events;
   if(sameTarget){
    if(details.isEmpty())query();
+   queryPurchases(true);
    return;
   }
   if(client!=null){try{client.endConnection();}catch(Exception ignored){}client=null;}

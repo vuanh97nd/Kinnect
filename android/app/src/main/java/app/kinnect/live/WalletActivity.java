@@ -14,9 +14,10 @@ public final class WalletActivity extends Activity implements StoreBilling.Event
   private CommerceUi ui;
   private FrameLayout bodyHost;
   private JSONObject wallet;
-  private boolean hidden, initialResume = true, verifyingTopUp = false, closed = false;
+  private boolean hidden, initialResume = true, verifyingTopUp = false, closed = false, withdrawSubmitting = false;
   private String filter = "all";
   private String connectedPlaySig = "";
+  private String activeWithdrawRequestId = "";
   private StoreBilling billing;
   private final Map<String, String> playPrices = new HashMap<>();
   private final ArrayDeque<String[]> receiptQueue = new ArrayDeque<>();
@@ -863,12 +864,16 @@ public final class WalletActivity extends Activity implements StoreBilling.Event
     errorLabel.setVisibility(View.GONE);
     ui.add(body, errorLabel, 8);
 
-    final String requestId = "wd_" + java.util.UUID.randomUUID().toString().replace("-", "");
-    final boolean[] submitting = { false };
-    final Button submitBtn = ui.action("Gửi yêu cầu rút tiền", "arrow_up_right", () -> {
+    if (activeWithdrawRequestId == null || activeWithdrawRequestId.isEmpty())
+      activeWithdrawRequestId = "wd_" + java.util.UUID.randomUUID().toString().replace("-", "");
+    final String requestId = activeWithdrawRequestId;
+    final Dialog[] ownDialogRef = { null };
+    final Button submitBtn = ui.action(withdrawSubmitting ? "Đang gửi yêu cầu…" : "Gửi yêu cầu rút tiền", "arrow_up_right", () -> {
     });
+    if (withdrawSubmitting)
+      submitBtn.setEnabled(false);
     submitBtn.setOnClickListener(v -> {
-      if (submitting[0])
+      if (withdrawSubmitting)
         return;
       errorLabel.setVisibility(View.GONE);
       String rawAmt = amountInput.getText().toString().replaceAll("[^0-9]", "");
@@ -899,7 +904,7 @@ public final class WalletActivity extends Activity implements StoreBilling.Event
         errorLabel.setVisibility(View.VISIBLE);
         return;
       }
-      submitting[0] = true;
+      withdrawSubmitting = true;
       submitBtn.setEnabled(false);
       submitBtn.setText(I18n.t("Đang gửi yêu cầu…"));
       try {
@@ -911,7 +916,9 @@ public final class WalletActivity extends Activity implements StoreBilling.Event
             .put("accountHolder", holder)
             .put("note", note);
         NativeApi.shared.call("POST", "/api/wallet/withdraw", payload, (data, err, status) -> {
-          submitting[0] = false;
+          withdrawSubmitting = false;
+          if (err == null && data != null)
+            activeWithdrawRequestId = "";
           if (closed || isFinishing() || isDestroyed())
             return;
           submitBtn.setEnabled(true);
@@ -921,9 +928,9 @@ public final class WalletActivity extends Activity implements StoreBilling.Event
             errorLabel.setVisibility(View.VISIBLE);
             return;
           }
-          if (withdrawDialog != null && withdrawDialog.isShowing()) {
+          if (ownDialogRef[0] != null && ownDialogRef[0].isShowing()) {
             try {
-              withdrawDialog.dismiss();
+              ownDialogRef[0].dismiss();
             } catch (Exception ignored) {
             }
           }
@@ -937,7 +944,7 @@ public final class WalletActivity extends Activity implements StoreBilling.Event
           }
         });
       } catch (JSONException ignored) {
-        submitting[0] = false;
+        withdrawSubmitting = false;
         submitBtn.setEnabled(true);
         submitBtn.setText(I18n.t("Gửi yêu cầu rút tiền"));
       }
@@ -946,7 +953,12 @@ public final class WalletActivity extends Activity implements StoreBilling.Event
     UiMetrics.enforceMinTouchTarget(submitBtn);
 
     withdrawDialog = new Sheet(this).setTitle(I18n.t("Rút tiền về ngân hàng")).setView(body).show();
-    withdrawDialog.setOnDismissListener(d -> withdrawDialog = null);
+    ownDialogRef[0] = withdrawDialog;
+    final Dialog createdDlg = withdrawDialog;
+    withdrawDialog.setOnDismissListener(d -> {
+      if (withdrawDialog == createdDlg)
+        withdrawDialog = null;
+    });
   }
 
   private void cancelWithdrawalRequest(String withdrawalId) {
