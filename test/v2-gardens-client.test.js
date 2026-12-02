@@ -768,9 +768,12 @@ test("sky seed purchase and tier unlock follow gold and render the unlocked pots
     if (payload?.action === "unlock_tier") { unlocked = true; gold -= 14; version++; }
     return reply(state("sky-garden", version, {
       seedShop: [{ cropId: "cloudberry", name: "Quả mây", priceGold: 2 }],
-      slots: [{ slotId: 1, tier: 1, job: null }, { slotId: 2, tier: 1, job: null },
-        ...(unlocked ? [{ slotId: 3, tier: 2, job: null }, { slotId: 4, tier: 2, job: null }] : [])],
-      tiers: [{ tier: 1, unlocked: true, costGold: 0 }, { tier: 2, unlocked, costGold: 14 }],
+      slots: Array.from({ length: unlocked ? 8 : 4 }, (_, i) => ({ slotId: i + 1, tier: i < 4 ? 1 : 2, job: null })),
+      tiers: [
+        { tier: 1, unlocked: true, costGold: 0 }, { tier: 2, unlocked, costGold: 14 },
+        { tier: 3, unlocked: false, costGold: 35, canUnlock: unlocked && gold >= 35 },
+        { tier: 4, unlocked: false, costGold: 75, canUnlock: false },
+      ],
       inventory: [{ itemId: "gold", quantity: gold }, { itemId: "seed:cloudberry", quantity: bought ? 2 : 1 }],
     }));
   });
@@ -780,6 +783,8 @@ test("sky seed purchase and tier unlock follow gold and render the unlocked pots
     await ui.click("open-drawer", "shop");
     assert.match(ui.host.innerHTML, /Cửa hàng hạt giống.+Quả mây<\/strong><p>2 vàng.+Mở Tầng mây 2<\/h3>\s+<p>14 vàng/s);
     assertGardenButton(ui, "unlock_tier", "2", true);
+    assertGardenButton(ui, "unlock_tier", "3", true);
+    assertGardenButton(ui, "unlock_tier", "4", true);
     assertGardenButton(ui, "buy_seed", "cloudberry", false);
     await ui.click("buy_seed", "cloudberry");
     assert.match(ui.host.innerHTML, /data-seed-pick="cloudberry"[^>]*>\s*<span[^>]*><\/span>\s*<span>Quả mây<\/span><b>×2<\/b>/);
@@ -790,9 +795,14 @@ test("sky seed purchase and tier unlock follow gold and render the unlocked pots
     await ui.click("unlock_tier", "2");
     assert.doesNotMatch(ui.host.innerHTML, /<dialog/);
     assert.doesNotMatch(ui.host.innerHTML, /Mở Tầng mây 2/);
-    assert.match(ui.host.innerHTML, /Tầng mây 2.+Chậu 3.+Chậu 4/s);
+    assert.match(ui.host.innerHTML, /Tầng mây 2.+Chậu 5.+Chậu 6.+Chậu 7.+Chậu 8/s);
     await ui.click("open-drawer", "shop");
     assertGardenButton(ui, "buy_seed", "cloudberry", true);
+    gold = 100;
+    ui.emit({ type: "garden-updated", gameId: "sky-garden", revision: ++version });
+    await flush();
+    assertGardenButton(ui, "unlock_tier", "3", false);
+    assertGardenButton(ui, "unlock_tier", "4", true);
     assert.deepEqual(ui.requests.filter(call => call.method === "POST").map(call => call.payload), [
       { action: "buy_seed", cropId: "cloudberry", quantity: 1, requestId: "request-1" },
       { action: "unlock_tier", tier: 2, requestId: "request-2" },

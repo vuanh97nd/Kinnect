@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { test } from 'node:test';
 import { WebSocket } from 'ws';
 import { createApp } from '../server.js';
+import { createSqliteGardenStore } from '../lib/games/gardens/sqlite.js';
 
 const startMs = Date.parse('2026-12-02T00:00:00Z');
 const flags = { KINNECT_GAME_FARM_ENABLED: '1', KINNECT_GAME_SKY_GARDEN_ENABLED: '1' };
@@ -69,14 +70,21 @@ async function grow(app, game, prefix, cropId, slotId = 1) {
   return game.act('harvest', prefix + '-harvest', { slotId, jobId: job.jobId });
 }
 
-test('farm buys and grows three crops, runs timed stations, and pays each NPC order once', async t => {
+test('farm grows eight crops across six beds, runs timed stations, and pays each of five NPC orders once', async t => {
   const app = await startApp(t);
   const owner = await app.register('farm_mvp');
   const farm = garden(app, owner, 'farm');
   const initial = await farm.me();
-  assert.deepEqual(initial.seedShop.map(({ cropId, priceGold }) => [cropId, priceGold]), [
-    ['radish', 2], ['carrot', 3], ['corn', 4]
+  assert.deepEqual(initial.slots.map(({ slotId }) => slotId), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(initial.seedShop.map(({ cropId, priceGold, growthMs, harvestGold }) => [cropId, priceGold, growthMs, harvestGold]), [
+    ['radish', 2, 60_000, 5], ['carrot', 3, 120_000, 8], ['corn', 4, 180_000, 11],
+    ['wheat', 3, 150_000, 9], ['tomato', 6, 240_000, 15], ['strawberry', 8, 300_000, 20],
+    ['pumpkin', 11, 420_000, 28], ['watermelon', 16, 600_000, 40]
   ]);
+  assert.deepEqual(initial.orders.map(({ orderId }) => orderId), [
+    'market_radish', 'harvest_basket', 'tomato_soup_order', 'berry_box', 'grand_harvest'
+  ]);
+  assert.equal((await farm.act('plant', 'outside-farm', { slotId: 7, cropId: 'radish' }, 400)).code, 'GARDEN_INVALID_ACTION');
   assert.deepEqual(Object.values(initial.stations).map(({ slotId, job }) => [slotId, job]), [[101, null], [102, null]]);
   assert.equal((await farm.act('buy_seed', 'unfunded', { cropId: 'carrot' }, 409)).code, 'GARDEN_INSUFFICIENT_GOLD');
   assert.equal((await farm.act('buy_seed', 'negative', { cropId: 'carrot', quantity: -1 }, 400)).code, 'GARDEN_INVALID_ACTION');
@@ -165,28 +173,53 @@ test('farm buys and grows three crops, runs timed stations, and pays each NPC or
   assert.equal(quantity(fulfilled, 'crop:carrot'), 0);
   assert.equal(quantity(fulfilled, 'gold'), quantity(basketStock, 'gold') + 20);
   assert.equal(fulfilled.xp, 10);
-  assert.ok(fulfilled.orders.every(order => order.fulfilled && !order.canFulfill));
-  assert.ok(fulfilled.inventory.every(item => item.quantity >= 0));
+  let final = fulfilled;
+  for (const [orderId, rewardGold, rewardXp, inputs] of [
+    ['tomato_soup_order', 45, 11, [['tomato', 5, 2], ['wheat', 3, 1]]],
+    ['berry_box', 48, 12, [['strawberry', 4, 2]]],
+    ['grand_harvest', 82, 20, [['pumpkin', 5, 1], ['watermelon', 6, 1]]]
+  ]) {
+    assert.equal((await farm.act('fulfill_order', orderId + '-early', { orderId }, 409)).code, 'GARDEN_INSUFFICIENT_ITEMS');
+    let stock = final;
+    for (const [cropId, bed, quantityNeeded] of inputs) {
+      await farm.act('buy_seed', 'buy-' + cropId, { cropId });
+      for (let i = 0; i < quantityNeeded; i++) stock = await grow(app, farm, cropId + '-' + i, cropId, bed);
+      assert.equal(quantity(stock, 'crop:' + cropId), quantityNeeded);
+    }
+    assert.equal(stock.orders.find(order => order.orderId === orderId).canFulfill, true);
+    final = await farm.act('fulfill_order', orderId + '-claim', { orderId });
+    assert.equal(final.xp - stock.xp, rewardXp);
+    assert.equal(quantity(final, 'gold') - quantity(stock, 'gold'), rewardGold);
+    for (const [cropId] of inputs) assert.equal(quantity(final, 'crop:' + cropId), 0);
+    assert.equal((await farm.act('fulfill_order', orderId + '-repeat', { orderId }, 409)).code, 'GARDEN_ORDER_FULFILLED');
+  }
+  assert.ok(final.orders.every(order => order.fulfilled && !order.canFulfill));
+  assert.ok(final.inventory.every(item => item.quantity >= 0));
   assert.throws(() => app.db.prepare("UPDATE garden_inventory SET quantity=-1 WHERE item_id='gold'").run(), /CHECK constraint/);
-  assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM garden_order_claims WHERE actor_id=?').get(owner.id).n, 2);
+  assert.equal(app.db.prepare('SELECT COUNT(*) AS n FROM garden_order_claims WHERE actor_id=?').get(owner.id).n, 5);
   assert.equal(quantity(await garden(app, owner, 'sky-garden').me(), 'gold'), 0);
 });
 
-test('sky garden unlocks a second tier and applies pot and bug effects at server maturity', async t => {
+test('sky garden unlocks four tiers and applies all pot grades and bug effects at server maturity', async t => {
   const app = await startApp(t);
   const owner = await app.register('sky_mvp', 'Vườn Mây');
   const sky = garden(app, owner, 'sky-garden');
   const initial = await sky.me();
-  assert.deepEqual(initial.tiers.map(({ tier, unlocked }) => [tier, unlocked]), [[1, true], [2, false]]);
-  assert.deepEqual(initial.slots.map(({ tier }) => tier), [1, 1]);
-  assert.deepEqual(initial.seedShop.map(({ cropId, name, priceGold }) => [cropId, name, priceGold]), [
-    ['cloudberry', 'Quả mây', 2]
+  assert.deepEqual(initial.tiers.map(({ tier, costGold, unlocked, canUnlock }) => [tier, costGold, unlocked, canUnlock]), [
+    [1, 0, true, false], [2, 14, false, false], [3, 35, false, false], [4, 75, false, false]
+  ]);
+  assert.deepEqual(initial.slots.map(({ slotId, tier }) => [slotId, tier]), [[1, 1], [2, 1], [3, 1], [4, 1]]);
+  assert.deepEqual(initial.seedShop.map(({ cropId, priceGold, growthMs, harvestGold }) => [cropId, priceGold, growthMs, harvestGold]), [
+    ['cloudberry', 2, 90_000, 7], ['sunflower', 4, 120_000, 10], ['rose', 6, 180_000, 15],
+    ['lavender', 9, 240_000, 22], ['lotus', 12, 300_000, 30], ['starflower', 18, 420_000, 45]
   ]);
   assert.equal(slot(initial, 1).pot.quality, 'terracotta');
-  assert.equal((await sky.act('plant', 'locked-plant', { slotId: 3, cropId: 'cloudberry' }, 409)).code, 'GARDEN_SLOT_LOCKED');
+  assert.equal((await sky.act('plant', 'locked-plant', { slotId: 5, cropId: 'cloudberry' }, 409)).code, 'GARDEN_SLOT_LOCKED');
   assert.equal((await sky.act('unlock_tier', 'locked-tier', { tier: 2 }, 409)).code, 'GARDEN_INSUFFICIENT_GOLD');
   assert.equal((await sky.act('buy_seed', 'wrong-crop', { cropId: 'radish', quantity: 1 }, 400)).code, 'GARDEN_INVALID_ACTION');
   assert.equal((await sky.act('buy_seed', 'unfunded', { cropId: 'cloudberry', quantity: 1 }, 409)).code, 'GARDEN_INSUFFICIENT_GOLD');
+
+  assert.equal((await sky.act('unlock_tier', 'bad-tier', { tier: '2' }, 400)).code, 'GARDEN_INVALID_ACTION');
 
   const first = await grow(app, sky, 'base-1', 'cloudberry');
   assert.equal(quantity(first, 'crop:cloudberry'), 1);
@@ -196,8 +229,12 @@ test('sky garden unlocks a second tier and applies pot and bug effects at server
   assert.deepEqual(leaderboard.body.entries, [
     { rank: 1, userId: owner.id, name: 'Vườn Mây', username: 'sky_mvp', score: 2 }
   ]);
+  const locked = await sky.me();
+  assert.deepEqual(locked.tiers.map(({ canUnlock }) => canUnlock), [false, true, false, false]);
   const unlocked = await sky.act('unlock_tier', 'tier-2', { tier: 2 });
-  assert.deepEqual(unlocked.slots.map(({ slotId, tier }) => [slotId, tier]), [[1, 1], [2, 1], [3, 2], [4, 2]]);
+  assert.deepEqual(unlocked.slots.map(({ slotId, tier }) => [slotId, tier]), [
+    [1, 1], [2, 1], [3, 1], [4, 1], [5, 2], [6, 2], [7, 2], [8, 2]
+  ]);
   assert.equal(unlocked.tiers[1].unlocked, true);
   assert.equal(quantity(unlocked, 'gold'), 0);
   assert.deepEqual(await sky.act('unlock_tier', 'tier-2', { tier: 2 }), unlocked);
@@ -231,8 +268,8 @@ test('sky garden unlocks a second tier and applies pot and bug effects at server
   const silver = await sky.act('upgrade_pot', 'silver', { slotId: 3 });
   assert.equal(slot(silver, 3).pot.quality, 'silver_cloud');
   assert.equal(slot(silver, 3).pot.bonusYield, 1);
-  assert.equal(slot(silver, 3).pot.canUpgrade, false);
-  assert.equal((await sky.act('upgrade_pot', 'max-pot', { slotId: 3 }, 409)).code, 'GARDEN_POT_MAX_LEVEL');
+  assert.equal(slot(silver, 3).pot.canUpgrade, true);
+  assert.equal(slot(silver, 3).pot.upgradeCostGold, 28);
   const silverHarvest = await grow(app, sky, 'silver-plant', 'cloudberry', 3);
   assert.equal(quantity(silverHarvest, 'crop:cloudberry') - quantity(silver, 'crop:cloudberry'), 2);
   assert.equal(silverHarvest.serverNowMs - silver.serverNowMs, 90_000);
@@ -250,6 +287,45 @@ test('sky garden unlocks a second tier and applies pot and bug effects at server
   assert.equal(quantity(purchase, 'gold'), quantity(harvest, 'gold') - initial.seedShop[0].priceGold);
   assert.equal(quantity(purchase, 'seed:cloudberry'), quantity(harvest, 'seed:cloudberry') + 1);
   assert.deepEqual(await sky.act('buy_seed', 'buy-cloudberry', { cropId: 'cloudberry', quantity: 1 }), purchase);
+
+  app.db.prepare("UPDATE garden_inventory SET quantity=300 WHERE actor_id=? AND game_id='sky-garden' AND item_id='gold'").run(owner.id);
+  assert.deepEqual((await sky.me()).tiers.map(({ canUnlock }) => canUnlock), [false, false, true, false]);
+  assert.equal((await sky.act('unlock_tier', 'skip-tier-3', { tier: 4 }, 409)).code, 'GARDEN_TIER_LOCKED');
+  assert.equal(quantity(await sky.me(), 'gold'), 300);
+  const third = await sky.act('unlock_tier', 'tier-3');
+  assert.equal(quantity(third, 'gold'), 265);
+  assert.deepEqual(third.tiers.map(({ unlocked, canUnlock }) => [unlocked, canUnlock]), [
+    [true, false], [true, false], [true, false], [false, true]
+  ]);
+  assert.deepEqual(await sky.act('unlock_tier', 'tier-3'), third);
+  const fourth = await sky.act('unlock_tier', 'tier-4', { tier: 4 });
+  assert.equal(quantity(fourth, 'gold'), 190);
+  assert.deepEqual(fourth.slots.map(({ slotId, tier }) => [slotId, tier]),
+    Array.from({ length: 16 }, (_, i) => [i + 1, Math.floor(i / 4) + 1]));
+  assert.ok(fourth.tiers.every(tier => tier.unlocked && !tier.canUnlock));
+  assert.equal((await sky.act('unlock_tier', 'all-open', {}, 409)).code, 'GARDEN_TIER_UNLOCKED');
+
+  let previous = fourth;
+  for (const [level, quality, growthPercent, bonusYield, cost, nextCost] of [
+    [4, 'jade', 80, 1, 28, 55], [5, 'golden_paradise', 70, 2, 55, null]
+  ]) {
+    const upgraded = await sky.act('upgrade_pot', quality, { slotId: 3 });
+    const pot = slot(upgraded, 3).pot;
+    assert.deepEqual([pot.level, pot.quality, pot.growthPercent, pot.bonusYield, pot.upgradeCostGold, pot.canUpgrade],
+      [level, quality, growthPercent, bonusYield, nextCost, nextCost !== null]);
+    assert.equal(quantity(previous, 'gold') - quantity(upgraded, 'gold'), cost);
+    const grown = await grow(app, sky, quality + '-cloudberry', 'cloudberry', 3);
+    assert.equal(grown.serverNowMs - upgraded.serverNowMs, 900 * growthPercent);
+    assert.equal(quantity(grown, 'crop:cloudberry') - quantity(upgraded, 'crop:cloudberry'), 1 + bonusYield);
+    previous = grown;
+  }
+  assert.equal((await sky.act('upgrade_pot', 'max-pot', { slotId: 3 }, 409)).code, 'GARDEN_POT_MAX_LEVEL');
+
+  for (const [cropId, potId] of [['sunflower', 5], ['rose', 8], ['lavender', 9], ['lotus', 13], ['starflower', 16]]) {
+    await sky.act('buy_seed', 'buy-' + cropId, { cropId });
+    const grown = await grow(app, sky, cropId, cropId, potId);
+    assert.equal(quantity(grown, 'crop:' + cropId), 1);
+  }
 });
 
 async function observeSocket(app, user) {
@@ -400,6 +476,7 @@ test('SQLite upgrades a Phase 0 database and preserves its active crop and saved
 
   const state = await sky.me();
   assert.equal(state.revision, 1);
+  assert.deepEqual(state.slots.map(({ slotId }) => slotId), [1, 2, 3, 4]);
   assert.deepEqual(state.privacy, { allowFriendVisit: true, allowFriendHelpHarvest: true, gardenPushEnabled: true });
   const outbox = app.db.prepare('SELECT dedupe_key, kind, event_json, due_at_ms FROM garden_outbox ORDER BY rowid').all();
   assert.deepEqual(outbox.map(row => ({ ...row, event_json: JSON.parse(row.event_json) })), [
@@ -420,4 +497,55 @@ test('SQLite upgrades a Phase 0 database and preserves its active crop and saved
   assert.equal(quantity(harvested, 'seed:cloudberry'), 1);
   assert.equal(quantity(harvested, 'crop:cloudberry'), 1);
   assert.equal(harvested.revision, 3);
+});
+
+test('SQLite upgrades the legacy pot constraint and preserves existing gardens and paid tiers', async t => {
+  const app = await startApp(t);
+  const owner = await app.register('legacy_tier_owner');
+  const starter = await app.register('legacy_starter');
+  const sky = garden(app, owner, 'sky-garden');
+  const schema = readFileSync(new URL('../lib/games/gardens/schema.sql', import.meta.url), 'utf8');
+  app.db.exec(schema.replace('pot_level BETWEEN 1 AND 5', 'pot_level BETWEEN 1 AND 3'));
+
+  const profile = app.db.prepare('INSERT INTO garden_profiles (actor_id, game_id, version, created_at_ms) VALUES (?, ?, 7, ?)');
+  const insertSlot = app.db.prepare('INSERT INTO garden_slots (actor_id, game_id, slot_id, pot_level, job_id) VALUES (?, ?, ?, ?, ?)');
+  for (const [id, gameId, count] of [[owner.id, 'sky-garden', 4], [starter.id, 'sky-garden', 2], [owner.id, 'farm', 2]]) {
+    profile.run(id, gameId, startMs);
+    for (let slotId = 1; slotId <= count; slotId++) {
+      insertSlot.run(id, gameId, slotId, slotId === 3 ? 3 : 1, slotId === 3 ? 'legacy-cloudberry' : null);
+    }
+  }
+  app.db.prepare(`
+    INSERT INTO garden_jobs (actor_id, game_id, job_id, slot_id, crop_id, planted_at_ms, ready_at_ms)
+    VALUES (?, 'sky-garden', 'legacy-cloudberry', 3, 'cloudberry', ?, ?)
+  `).run(owner.id, startMs, startMs + 90_000);
+  app.db.prepare("INSERT INTO garden_inventory VALUES (?, 'sky-garden', 'gold', 100)").run(owner.id);
+
+  const migrated = await sky.me();
+  assert.equal(migrated.revision, 7);
+  assert.deepEqual(migrated.tiers.map(tier => tier.unlocked), [true, true, false, false]);
+  assert.deepEqual(migrated.slots.map(pot => pot.slotId), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(slot(migrated, 3).pot.level, 3);
+  assert.equal(slot(migrated, 3).job.jobId, 'legacy-cloudberry');
+  assert.deepEqual(migrated.inventory, [{ itemId: 'gold', quantity: 100 }]);
+
+  const expanded = await garden(app, starter, 'sky-garden').me();
+  assert.deepEqual(expanded.slots.map(pot => pot.slotId), [1, 2, 3, 4]);
+  assert.equal(expanded.tiers[1].unlocked, false);
+  const farm = await garden(app, owner, 'farm').me();
+  assert.deepEqual(farm.slots.map(bed => bed.slotId), [1, 2, 3, 4, 5, 6]);
+  assert.deepEqual(farm.inventory, []);
+
+  const jobRef = { slotId: 3, jobId: 'legacy-cloudberry' };
+  await sky.act('water', 'legacy-tier-water', jobRef);
+  app.setTime(startMs + 90_000);
+  await sky.act('harvest', 'legacy-tier-harvest', jobRef);
+  assert.equal(slot(await sky.act('upgrade_pot', 'legacy-jade', { slotId: 3 }), 3).pot.level, 4);
+  const upgraded = await sky.act('upgrade_pot', 'legacy-gold', { slotId: 3 });
+  assert.equal(slot(upgraded, 3).pot.level, 5);
+  assert.throws(() => app.db.prepare("UPDATE garden_slots SET pot_level=6 WHERE actor_id=?").run(owner.id), /CHECK constraint/);
+
+  createSqliteGardenStore(app.db, { clock: () => startMs + 90_000 });
+  assert.deepEqual(await sky.me(), upgraded);
+  assert.deepEqual(await garden(app, starter, 'sky-garden').me(), { ...expanded, serverNowMs: startMs + 90_000 });
 });

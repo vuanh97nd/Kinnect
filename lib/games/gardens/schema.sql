@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS garden_slots (
   game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
   slot_id INTEGER NOT NULL CHECK (slot_id > 0),
   job_id TEXT,
-  pot_level INTEGER NOT NULL DEFAULT 1 CHECK (pot_level BETWEEN 1 AND 3),
+  pot_level INTEGER NOT NULL DEFAULT 1 CHECK (pot_level BETWEEN 1 AND 5),
   PRIMARY KEY (actor_id, game_id, slot_id)
 ) STRICT;
 

@@ -99,7 +99,7 @@ const milestones = new Map([
   }],
   ['sky_tier_2', {
     game: 'sky-garden',
-    query: 'SELECT 1 FROM garden_slots WHERE actor_id=? AND game_id=? AND slot_id=3',
+    query: 'SELECT 1 FROM garden_slots WHERE actor_id=? AND game_id=? AND slot_id=5',
     text: 'đã mở tầng mây thứ hai'
   }]
 ]);

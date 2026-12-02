@@ -88,7 +88,8 @@ for (const { gameId, flag, cropId, growMs, gold } of modes) {
     assert.equal(initial.version, 0);
     assert.equal(initial.revision, 0);
     assert.equal(initial.serverNowMs, now);
-    assert.deepEqual(initial.slots.map(({ slotId, job }) => ({ slotId, job })), [{ slotId: 1, job: null }, { slotId: 2, job: null }]);
+    const ids = gameId === 'farm' ? [1, 2, 3, 4, 5, 6] : [1, 2, 3, 4];
+    assert.deepEqual(initial.slots.map(({ slotId, job }) => ({ slotId, job })), ids.map(slotId => ({ slotId, job: null })));
     assert.deepEqual(initial.inventory, [{ itemId: 'seed:' + cropId, quantity: 1 }]);
 
     const ws = new WebSocket(app.origin.replace('http:', 'ws:'), { headers: { Cookie: owner.cookie, Origin: app.origin } });
@@ -300,6 +301,7 @@ test('Postgres migration declares all nine private tables and critical uniquenes
     'garden_outbox', 'garden_weekly_scores', 'garden_order_claims'
   ]);
   assert.match(migration, /CHECK \(quantity >= 0\)/);
+  assert.match(migration, /DROP CONSTRAINT IF EXISTS garden_slots_pot_level_check,\s+ADD CONSTRAINT garden_slots_pot_level_check CHECK \(pot_level BETWEEN 1 AND 5\)/);
   assert.match(migration, /UNIQUE \(actor_id, game_id, request_id\)/);
   assert.match(migration, /REVOKE ALL ON SCHEMA kinnect_gardens FROM PUBLIC/);
   assert.match(migration, /ENABLE ROW LEVEL SECURITY/);

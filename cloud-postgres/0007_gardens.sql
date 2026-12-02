@@ -86,7 +86,28 @@ CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_weekly_scores (
 
 -- Upgrade existing Phase 0 installations, as well as fresh schemas.
 ALTER TABLE kinnect_gardens.garden_slots
-  ADD COLUMN IF NOT EXISTS pot_level INTEGER NOT NULL DEFAULT 1 CHECK (pot_level BETWEEN 1 AND 3);
+  ADD COLUMN IF NOT EXISTS pot_level INTEGER NOT NULL DEFAULT 1;
+
+-- Preserve the old paid unlock once, before replacing the legacy constraint.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conrelid='kinnect_gardens.garden_slots'::regclass
+      AND conname='garden_slots_pot_level_check'
+      AND pg_get_constraintdef(oid) LIKE '%pot_level <= 3%'
+  ) THEN
+    INSERT INTO kinnect_gardens.garden_slots (actor_id, game_id, slot_id)
+    SELECT old.actor_id, old.game_id, expanded.slot_id
+    FROM kinnect_gardens.garden_slots old CROSS JOIN (VALUES (5), (6), (7), (8)) expanded(slot_id)
+    WHERE old.game_id='sky-garden' AND old.slot_id=3
+    ON CONFLICT (actor_id, game_id, slot_id) DO NOTHING;
+  END IF;
+END $$;
+
+ALTER TABLE kinnect_gardens.garden_slots
+  DROP CONSTRAINT IF EXISTS garden_slots_pot_level_check,
+  ADD CONSTRAINT garden_slots_pot_level_check CHECK (pot_level BETWEEN 1 AND 5);
 ALTER TABLE kinnect_gardens.garden_jobs
   ADD COLUMN IF NOT EXISTS job_kind TEXT NOT NULL DEFAULT 'crop' CHECK (job_kind IN ('crop', 'animal', 'craft')),
   ADD COLUMN IF NOT EXISTS bug_state INTEGER NOT NULL DEFAULT 0 CHECK (bug_state BETWEEN 0 AND 2),
@@ -114,7 +135,7 @@ ALTER TABLE kinnect_gardens.garden_profiles
   ADD COLUMN IF NOT EXISTS allow_friend_help_harvest INTEGER NOT NULL DEFAULT 1 CHECK (allow_friend_help_harvest IN (0, 1)),
   ADD COLUMN IF NOT EXISTS garden_push_enabled INTEGER NOT NULL DEFAULT 1 CHECK (garden_push_enabled IN (0, 1));
 
-DO $
+DO $$
 BEGIN
   IF NOT EXISTS (
     SELECT 1 FROM information_schema.columns
@@ -137,7 +158,7 @@ BEGIN
       jsonb_build_object('type', 'crop_ready', 'jobId', job_id), planted_at_ms
     FROM kinnect_gardens.garden_jobs WHERE job_kind='crop' AND harvested_at_ms IS NULL;
   END IF;
-END $;
+END $$;
 
 CREATE INDEX IF NOT EXISTS garden_ledger_help_day
   ON kinnect_gardens.garden_ledger (actor_id, created_at_ms) WHERE item_id='help_points';

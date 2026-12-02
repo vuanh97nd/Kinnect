@@ -289,8 +289,8 @@ test('Node SQLite and the Cloud Postgres adapter agree on actions, idempotency, 
   const act = (gameId, requestId, action, fields, status, user) =>
     compare(gameId, 'actions', { requestId, action, ...fields }, status, user);
   const job = { slotId: 1 };
-  await compare(farm, 'me');
-  await compare(sky, 'me');
+  assert.equal((await compare(farm, 'me')).slots.length, 6);
+  assert.equal((await compare(sky, 'me')).slots.length, 4);
   await act(farm, 'farm-plant', 'plant', { ...job, cropId: 'radish' });
   await act(farm, 'farm-water', 'water', { ...job, jobId: 'farm-plant' });
   const early = await act(farm, 'farm-early', 'harvest', { ...job, jobId: 'farm-plant' }, 409);
@@ -319,6 +319,20 @@ test('Node SQLite and the Cloud Postgres adapter agree on actions, idempotency, 
   assert.equal(harvested.inventory.find(item => item.itemId === 'crop:cloudberry').quantity, 2);
   const upgraded = await act(sky, 'sky-upgrade', 'upgrade_pot', job);
   assert.equal(upgraded.slots[0].pot.level, 2);
+  for (const db of [f.db, f.nodeDb]) {
+    db.prepare("UPDATE garden_inventory SET quantity=300 WHERE actor_id=? AND game_id=? AND item_id='gold'").run(actor.id, sky);
+  }
+  assert.equal((await act(sky, 'sky-tier-skip', 'unlock_tier', { tier: 4 }, 409)).code, 'GARDEN_TIER_LOCKED');
+  for (const tier of [2, 3, 4]) {
+    const expanded = await act(sky, 'sky-tier-' + tier, 'unlock_tier', tier === 2 ? {} : { tier });
+    assert.equal(expanded.slots.length, tier * 4);
+    assert.equal(expanded.tiers[tier - 1].unlocked, true);
+  }
+  for (const [level, quality] of [[3, 'silver_cloud'], [4, 'jade'], [5, 'golden_paradise']]) {
+    const leveled = await act(sky, 'sky-pot-' + level, 'upgrade_pot', job);
+    assert.equal(leveled.slots[0].pot.level, level);
+    assert.equal(leveled.slots[0].pot.quality, quality);
+  }
   assert.equal((await compare(sky, 'leaderboard?scope=friends')).entries.length, 2);
   await act(sky, 'sky-hide', 'update_privacy', { allowFriendVisit: false });
   assert.equal((await compare(sky, ownerVisit, undefined, 404, helper)).code, 'GARDEN_FRIEND_NOT_FOUND');
@@ -343,7 +357,17 @@ test('cloud garden invites persist in direct and group Chat and shares require a
   const milestone = { milestoneId: 'first_harvest' };
   assert.equal((await f.edge(invite, actor, direct)).body.code, 'GARDEN_FRIEND_NOT_FOUND');
   assert.equal((await f.edge(share, actor, milestone)).body.code, 'GARDEN_MILESTONE_NOT_ACHIEVED');
-  assert.equal((await f.edge(share, actor, { milestoneId: 'sky_tier_2' })).body.code, 'GARDEN_INVALID_MILESTONE');
+  const tierMilestone = { milestoneId: 'sky_tier_2' };
+  assert.equal((await f.edge(share, actor, tierMilestone)).body.code, 'GARDEN_INVALID_MILESTONE');
+  for (const [request, db] of [[f.edge, f.db], [f.node, f.nodeDb]]) {
+    assert.equal((await request(path('sky-garden', 'me'), actor)).body.slots.length, 4);
+    const skyShare = path('sky-garden', 'share');
+    assert.equal((await request(skyShare, actor, tierMilestone)).body.code, 'GARDEN_MILESTONE_NOT_ACHIEVED');
+    db.prepare("INSERT INTO garden_inventory VALUES (?, 'sky-garden', 'gold', 14)").run(actor.id);
+    const unlocked = await request(path('sky-garden', 'actions'), actor, { action: 'unlock_tier', requestId: 'milestone-tier' });
+    assert.equal(unlocked.status, 200);
+    assert.equal((await request(skyShare, actor, tierMilestone)).status, 201);
+  }
 
   await f.befriend(actor, friend);
   f.db.prepare("UPDATE users SET profile=? WHERE id=?").run('{"dm_mode":"nobody"}', friend.id);

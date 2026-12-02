@@ -8,7 +8,17 @@ const crops = {
   radish: "Củ cải",
   carrot: "Cà rốt",
   corn: "Bắp",
+  wheat: "Lúa mì",
+  tomato: "Cà chua",
+  strawberry: "Dâu tây",
+  pumpkin: "Bí ngô",
+  watermelon: "Dưa hấu",
   cloudberry: "Quả mây",
+  sunflower: "Hoa hướng dương",
+  rose: "Hoa hồng mây",
+  lavender: "Hoa oải hương",
+  lotus: "Hoa sen ngọc",
+  starflower: "Hoa sao đêm",
 };
 const potArt = { terracotta: "terracotta", ceramic: "ceramic", silver_cloud: "silver" };
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({
@@ -88,7 +98,7 @@ function renderSocial(data, people, groups, busy, formPrefix) {
   const milestones = [["first_harvest", "Vụ thu hoạch đầu tiên"]];
   if (data.assistance?.points > 0) milestones.push(["first_help", "Lần đầu giúp bạn bè"]);
   if (data.orders?.some(order => order.fulfilled)) milestones.push(["first_order", "Đơn hàng đầu tiên"]);
-  if (data.gameId === "sky-garden" && data.slots.some(slot => slot.slotId === 3)) {
+  if (data.gameId === "sky-garden" && data.slots.some(slot => slotTier(slot) === 2)) {
     milestones.push(["sky_tier_2", "Tầng mây thứ hai"]);
   }
   const options = entries => Array.from(entries, ([id, name]) =>
@@ -127,11 +137,12 @@ function renderSeedShop(data, busy) {
 }
 
 function renderTierUnlock(data, busy) {
-  const tier = data.tiers?.find(item => item.tier === 2);
-  if (!tier || tier.unlocked || data.slots.some(slot => slotTier(slot) === 2)) return "";
-  return `<section class="garden-panel"><h3>Mở Tầng mây 2</h3>
-    <p>${number(tier.costGold)} vàng</p>
-    ${button("Mở tầng", "unlock_tier", tier.tier, busy || stockQuantity(data, "gold") < tier.costGold)}</section>`;
+  const unlocked = new Set(data.slots.map(slotTier));
+  const gold = stockQuantity(data, "gold");
+  return (data.tiers ?? []).filter(tier => tier.tier > 1 && !tier.unlocked && !unlocked.has(tier.tier))
+    .map(tier => `<section class="garden-panel"><h3>Mở Tầng mây ${esc(tier.tier)}</h3>
+      <p>${number(tier.costGold)} vàng</p>
+      ${button("Mở tầng", "unlock_tier", tier.tier, busy || !(tier.canUnlock ?? (unlocked.has(tier.tier - 1) && gold >= tier.costGold)))}</section>`).join("");
 }
 
 function inventory(data) {
@@ -765,7 +776,7 @@ export function mountGarden(host, gameId, options = {}) {
     const sound = soundFor(body.action);
     if (sound) {
       const [tone, label] = sound;
-      const key = body.action === "unlock_tier" ? "tier:2" : body.action === "fulfill-order" ? "order"
+      const key = body.action === "unlock_tier" ? `tier:${body.tier}` : body.action === "fulfill-order" ? "order"
         : /animal|craft/.test(body.action) ? `station:${body.action.split("_").at(-1)}` : `slot:${body.slotId}`;
       const gold = stockQuantity(data, "gold") - stockQuantity(before ?? {}, "gold");
       const rewardId = body.action === "harvest" && crop ? `crop:${crop}`
