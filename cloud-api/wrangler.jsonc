@@ -9,7 +9,8 @@
 	"vars": {
 		"KINNECT_INTERNAL_TESTING": "1",
 		"KINNECT_DISABLE_2FA": "0",
-		"FCM_ENABLED": "true"
+		"FCM_ENABLED": "true",
+		"KINNECT_GAME_SKY_GARDEN_ENABLED": "1"
 	},
 	"durable_objects": {
 		"bindings": [
