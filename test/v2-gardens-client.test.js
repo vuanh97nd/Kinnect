@@ -1,7 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { readFile, readdir } from "node:fs/promises";
 import { mountGarden } from "../public/v2-gardens.js";
 import { openGardenGame } from "../public/v2-games.js";
+import { gardenAssetPath } from "../cloud-gateway/public-router.js";
+import gateway from "../cloud-gateway/worker.js";
+import { createApp } from "../server.js";
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const reply = (data, status = 200) => ({
@@ -20,6 +25,7 @@ function browser(handler) {
   const requests = [];
   const socket = new EventTarget();
   const countdown = { dataset: { countdown: "1" }, textContent: "" };
+  const growth = { dataset: { growth: "1" }, className: "" };
   const harvest = { dataset: { key: "1" }, disabled: true };
   const select = { dataset: { seeds: "1" }, value: "radish" };
   const privacy = [];
@@ -35,6 +41,7 @@ function browser(handler) {
   host.querySelectorAll = selector => ({
     "[data-seeds]": [select],
     "[data-countdown]": [countdown],
+    "[data-growth]": [growth],
     "[data-privacy]": privacy,
     '[data-garden="harvest"]': [harvest],
   })[selector] ?? [];
@@ -53,7 +60,7 @@ function browser(handler) {
     },
   };
   return {
-    host, links, requests, options, countdown, harvest, select, privacy, social,
+    host, links, requests, options, countdown, growth, harvest, select, privacy, social,
     advance: ms => { monotonic += ms; },
     emit: data => socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) })),
     async click(command, key = "") {
@@ -78,8 +85,10 @@ test("hook loads styles only for garden games and disposes with the host signal"
     assert.equal(ui.links[0].href, "/v2-gardens.css");
     assert.match(ui.host.innerHTML, /Nông Trại/);
     assert.match(ui.host.innerHTML, /Gieo hạt/);
+    assert.match(ui.host.innerHTML, /garden-stage.+garden-barn.+garden-kitchen.+garden-growth-empty/s);
     assert.match(ui.host.innerHTML, /Hạt giống.+Nông sản.+Vàng trong game/s);
     assert.doesNotMatch(ui.host.innerHTML, new RegExp("2" + "D|ví|Xu nạp|tiền thật", "i"));
+    assert.doesNotMatch(ui.host.innerHTML, /\sstyle\s*=|<style\b/i);
     parent.abort();
     assert.equal(ui.host.innerHTML, "");
     assert.ok(ui.requests.every(call => call.signal.aborted));
@@ -97,7 +106,7 @@ test("plant, water and harvest use the REST payload and countdown follows the mo
     if (payload.action === "harvest") return reply(state("farm", version, { serverNowMs: 12_000 }));
     return reply(state("farm", version, {
       slots: [{ slotId: 1, job: {
-        jobId: "job", cropId: "radish", readyAtMs: 12_000,
+        jobId: "job", cropId: "radish", plantedAtMs: 10_000, readyAtMs: 12_000,
         wateredAtMs: payload.action === "water" ? 10_000 : null,
       } }],
     }));
@@ -108,10 +117,20 @@ test("plant, water and harvest use the REST payload and countdown follows the mo
     await ui.click("plant", "1");
     assert.match(ui.host.innerHTML, /0:02/);
     assert.match(ui.host.innerHTML, /Cần tưới nước/);
+    assert.match(ui.host.innerHTML, /garden-growth-seed.+data-growth="1".+garden-crop-radish/s);
+    assert.doesNotMatch(ui.host.innerHTML, /garden-water/);
     await ui.click("water", "1");
     assert.match(ui.host.innerHTML, /Đã tưới/);
-    ui.advance(2_000);
+    assert.match(ui.host.innerHTML, /garden-water/);
+    ui.advance(700);
     await new Promise(resolve => setTimeout(resolve, 310));
+    assert.equal(ui.growth.className, "garden-growth garden-growth-sprout");
+    ui.advance(700);
+    await new Promise(resolve => setTimeout(resolve, 310));
+    assert.equal(ui.growth.className, "garden-growth garden-growth-leaf");
+    ui.advance(600);
+    await new Promise(resolve => setTimeout(resolve, 310));
+    assert.equal(ui.growth.className, "garden-growth garden-growth-ripe");
     assert.equal(ui.countdown.textContent, "Đã chín");
     assert.equal(ui.harvest.disabled, false);
     await ui.click("harvest", "1");
@@ -227,8 +246,13 @@ test("farm visits and watering use the friend contract and refresh the daily all
 
 test("sky garden displays ordered tiers, pot details and weekly friend scores", async () => {
   const sky = state("sky-garden", 1, { slots: [
-    { slotId: 2, tier: 2, pot: { qualityLabel: "Hiếm", effectLabel: "Tăng tốc lớn", canUpgrade: true } },
-    { slotId: 1, tier: 1, job: { jobId: "m1", cropId: "cloudberry", readyAtMs: 30_000, hasBug: true } },
+    { slotId: 2, tier: 2, pot: { quality: "ceramic", qualityLabel: "Hiếm", effectLabel: "Tăng tốc lớn", canUpgrade: true } },
+    { slotId: 1, tier: 1, pot: { quality: "terracotta" }, job: {
+      jobId: "m1", cropId: "cloudberry", startedAtMs: 0, readyAtMs: 30_000, hasBug: true,
+    } },
+    { slotId: 3, tier: 2, pot: { quality: "silver_cloud" }, job: {
+      jobId: "m2", cropId: "cloudberry", startedAtMs: 0, readyAtMs: 9_000, wateredAtMs: 0,
+    } },
   ] });
   const ui = browser(({ path }) => {
     if (path === "/api/friends") return reply({ users: [] });
@@ -241,6 +265,9 @@ test("sky garden displays ordered tiers, pot details and weekly friend scores", 
   try {
     await flush();
     assert.match(ui.host.innerHTML, /Tầng mây 1.+Tầng mây 2/s);
+    assert.match(ui.host.innerHTML, /garden-pot-terracotta.+garden-growth-sprout.+garden-crop-cloudberry.+garden-bug/s);
+    assert.match(ui.host.innerHTML, /garden-pot-ceramic.+garden-pot-silver.+garden-growth-ripe.+garden-water/s);
+    assert.doesNotMatch(ui.host.innerHTML, /\sstyle\s*=|<style\b|\b2D\b/i);
     assert.match(ui.host.innerHTML, /Phẩm chất.+Hiếm.+Hiệu ứng.+Tăng tốc lớn/s);
     assert.match(ui.host.innerHTML, /Bắt bọ.+Nâng cấp chậu/s);
     assert.match(ui.host.innerHTML, /Xếp hạng tuần · Bạn bè.+7 điểm/s);
@@ -252,6 +279,53 @@ test("sky garden displays ordered tiers, pot details and weekly friend scores", 
     ]);
   } finally {
     dispose();
+  }
+});
+
+test("illustrations in the garden stylesheet are same-origin static SVGs", async t => {
+  const css = await readFile(new URL("../public/v2-gardens.css", import.meta.url), "utf8");
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  const assets = new Set(Array.from(css.matchAll(/url\("([^"]+)"\)/g), match => match[1]));
+  const files = await readdir(new URL("../public/gardens-assets/", import.meta.url));
+  assert.deepEqual(assets, new Set(files.map(file => "/gardens-assets/" + file)));
+  const app = createApp();
+  app.server.listen(0, "127.0.0.1");
+  await once(app.server, "listening");
+  t.after(async () => {
+    const closed = new Promise(resolve => app.server.close(resolve));
+    await new Promise(resolve => app.wss.close(resolve));
+    await closed;
+    app.social.close();
+  });
+  const origin = `http://127.0.0.1:${app.server.address().port}`;
+  for (const asset of assets) {
+    assert.match(asset, /^\/gardens-assets\/[a-z0-9-]+\.svg$/);
+    assert.ok(gardenAssetPath(asset), asset);
+    const [get, head] = await Promise.all([fetch(origin + asset), fetch(origin + asset, { method: "HEAD" })]);
+    for (const response of [get, head]) {
+      assert.equal(response.status, 200, asset);
+      assert.equal(response.headers.get("Content-Type"), "image/svg+xml; charset=utf-8", asset);
+    }
+    assert.match(await get.text(), /^<svg\b[^>]*viewBox=/);
+    assert.equal(await head.text(), "");
+  }
+  const localFetch = globalThis.fetch;
+  t.mock.method(globalThis, "fetch", request => {
+    assert.equal(new URL(request.url).origin, "https://legacy.example");
+    assert.equal(request.headers.has("Cookie"), false);
+    return localFetch(origin + new URL(request.url).pathname, { method: request.method });
+  });
+  const env = { PUBLIC_BASIC_API: "true", LEGACY_ORIGIN: "https://legacy.example" };
+  for (const method of ["GET", "HEAD"]) {
+    const request = new Request("https://garden.example/gardens-assets/sky-cloud.svg", {
+      method, headers: { Cookie: "session=example" },
+    });
+    const response = await gateway.fetch(request, env);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("Content-Type"), "image/svg+xml; charset=utf-8");
+    const body = await response.text();
+    if (method === "HEAD") assert.equal(body, "");
+    else assert.match(body, /^<svg\b/);
   }
 });
 

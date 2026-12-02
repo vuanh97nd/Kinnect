@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 700">
+  <defs>
+    <linearGradient id="air" x2="0" y2="1"><stop stop-color="#8eb9ef"/><stop offset=".56" stop-color="#c0e8fb"/><stop offset="1" stop-color="#eee7ff"/></linearGradient>
+    <radialGradient id="glow"><stop stop-color="#fff4c7"/><stop offset="1" stop-color="#fff8dc" stop-opacity="0"/></radialGradient>
+    <linearGradient id="mist" x2="0" y2="1"><stop stop-color="#fffefb"/><stop offset="1" stop-color="#d8d2f1"/></linearGradient>
+    <linearGradient id="rock" x2="0" y2="1"><stop stop-color="#788bb6"/><stop offset="1" stop-color="#aaa4d2"/></linearGradient>
+    <g id="island">
+      <path d="M-95 7q90 27 190-2L66 43l-35 9-17 25-31-6-23-22-34-13Z" fill="url(#rock)" stroke="#788ab3" stroke-width="3" stroke-linejoin="round"/>
+      <path d="m-74 28 38 10 25 26 7-34 22 4 9 28 13-14 37-31" fill="#c1b4d8" opacity=".62"/>
+      <path d="M-101 11q12-16 36-14 26-20 60-14 29-8 53 7 32-3 54 17-20 16-51 13-17 12-53 6-20 7-41-6-34 5-58-9Z" fill="#87bb9e" stroke="#648f90" stroke-width="3"/>
+      <path d="M-81 6q46-11 83 3 33-13 69 0" fill="none" stroke="#c6e1ad" stroke-width="4" stroke-linecap="round"/>
+      <path d="M-34-9v-24m61 21v-28" stroke="#8a7ba1" stroke-width="4"/>
+      <path d="M-48-26q-5-15 11-21 16-3 18 13 1 13-14 14-12 0-15-6Zm62-9q-8-17 7-24 18-5 23 13 3 15-12 17-14 0-18-6Z" fill="#8fbbab" stroke="#669395" stroke-width="2"/>
+    </g>
+    <g id="cloud">
+      <path d="M-115 10q-1-21 27-25 9-30 44-29 17-34 58-24 27 7 33 30 33-5 46 22 28 1 31 22 0 21-32 21H-77q-37 0-38-17Z" fill="url(#mist)"/>
+      <path d="M-103 13q30 7 62-2t71 0q42 8 80-3" fill="none" stroke="#faf7ff" stroke-width="4" opacity=".75"/>
+    </g>
+  </defs>
+  <path d="M0 0h960v700H0z" fill="url(#air)"/>
+  <circle cx="790" cy="116" r="159" fill="url(#glow)"/>
+  <circle cx="790" cy="116" r="44" fill="#fff4cd" opacity=".9"/>
+  <path d="M677 187q83-122 205-62m-225 82q122-113 262-68m-910 65q68-21 149-1m193-117q38-12 91-5m54 95q42-14 85-5" fill="none" stroke="#fff9ee" stroke-width="2" stroke-linecap="round" opacity=".66"/>
+  <use href="#cloud" transform="translate(104 178) scale(.92)" opacity=".72"/>
+  <use href="#cloud" transform="translate(511 113) scale(.54)" opacity=".56"/>
+  <use href="#cloud" transform="translate(896 239) scale(1.18)" opacity=".7"/>
+  <use href="#island" transform="translate(173 248) scale(.77)" opacity=".83"/>
+  <use href="#island" transform="translate(759 318) scale(1.08)" opacity=".85"/>
+  <use href="#island" transform="translate(408 212) scale(.37)" opacity=".52"/>
+  <path d="M802 335q-2 22-11 35-6 10-5 30" fill="none" stroke="#e5f8ff" stroke-width="5" stroke-linecap="round" opacity=".75"/>
+  <use href="#cloud" transform="translate(53 416) scale(1.38)" opacity=".82"/>
+  <use href="#cloud" transform="translate(889 466) scale(1.61)" opacity=".8"/>
+  <use href="#cloud" transform="translate(288 514) scale(.76)" opacity=".57"/>
+  <use href="#cloud" transform="translate(145 630) scale(2.04)" opacity=".86"/>
+  <use href="#cloud" transform="translate(741 686) scale(2.64)" opacity=".83"/>
+  <path d="M40 492q99-30 192-1m383 27q111-28 223-13M22 559q112-13 192 15m432 22q123-20 266 7" fill="none" stroke="#fffaff" stroke-width="3" stroke-linecap="round" opacity=".58"/>
+</svg>

@@ -1,7 +1,7 @@
 import { sharedApiPath } from '../lib/shared-api-paths.js';
 const json = (value, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
 const gardenAssets = new Set(['/v2-gardens.js', '/v2-gardens.css', '/v2-games.js']);
-export const gardenAssetPath = path => gardenAssets.has(path);
+export const gardenAssetPath = path => gardenAssets.has(path) || /^\/gardens-assets\/[a-z][a-z0-9-]*\.svg$/.test(path);
 
 async function gardenAsset(request, env, url) {
     if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'Method not allowed' }, 405);

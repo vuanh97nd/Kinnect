@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 84">
+  <defs><linearGradient id="silver"><stop stop-color="#f7ffff"/><stop offset=".36" stop-color="#c5d9f5"/><stop offset=".74" stop-color="#9a9cce"/><stop offset="1" stop-color="#e7e8fd"/></linearGradient></defs>
+  <ellipse cx="56" cy="75" rx="37" ry="6" fill="#6b6299" opacity=".25"/>
+  <g stroke="#7777a8" stroke-width="2.2" stroke-linejoin="round">
+    <path d="M17 32h78l-5 23Q84 68 69 76H43Q24 69 20 53Z" fill="url(#silver)"/>
+    <path d="M24 52q8-9 16-4 8-11 19-4 9 5 9 11 11-4 20 1-6 10-19 10H42q-14-4-18-14Z" fill="#e8f1ff" stroke="#a0aad0" stroke-width="1.5"/>
+    <path d="M56 40q1 12 11 13-10 2-11 13-2-11-11-13 9-2 11-13Z" fill="#fff1be" stroke="#ae9dc3" stroke-width="1.3"/>
+    <path d="M14 24h84v10q-5 9-42 9t-42-9Z" fill="#b9c6ec"/>
+    <ellipse cx="56" cy="24" rx="42" ry="10" fill="url(#silver)"/>
+    <ellipse cx="56" cy="24" rx="33" ry="6" fill="#675777" stroke="#aaa8d0" stroke-width="1.8"/>
+    <path d="M21 33q7 4 18 5m35 0 11-2" stroke="#f4fcff" stroke-linecap="round"/>
+  </g>
+  <path d="m13 48 2 5 6 2-6 2-2 5-2-5-5-2 5-2Zm85-4 2 5 5 2-5 2-2 5-2-5-5-2 5-2Z" fill="#fff5ca"/>
+</svg>

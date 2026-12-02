@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kinnect — Trò chơi Nông Trại & Khu Vườn Trên Mây</title>
+  <link rel="stylesheet" href="/gardens-preview.css">
+</head>
+<body>
+  <main class="preview-shell">
+    <header class="preview-top">
+      <div class="preview-title">
+        <h1>Kinnect — Trò chơi</h1>
+        <p>Bản chạy thử cục bộ cho Nông Trại và Khu Vườn Trên Mây</p>
+      </div>
+      <div class="preview-auth" id="auth-bar">
+        <span class="preview-status" id="auth-status">Đang kiểm tra phiên đăng nhập...</span>
+        <button type="button" class="preview-btn primary" id="btn-quick-register">Tạo tài khoản thử nhanh</button>
+      </div>
+    </header>
+
+    <nav class="preview-tabs" aria-label="Chọn trò chơi">
+      <button type="button" class="preview-btn active" data-mode="farm" id="tab-farm">Nông Trại</button>
+      <button type="button" class="preview-btn" data-mode="sky-garden" id="tab-sky-garden">Khu Vườn Trên Mây</button>
+    </nav>
+
+    <div id="preview-error" class="preview-error" hidden></div>
+    <section id="garden-host" aria-live="polite"></section>
+  </main>
+
+  <script type="module" src="/gardens-preview.js"></script>
+</body>
+</html>

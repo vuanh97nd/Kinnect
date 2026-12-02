@@ -93,26 +93,282 @@
   background: var(--k-card, #fff);
 }
 
-.garden-farm .garden-slot {
-  border-top: 4px solid #a67a58;
+.garden-stage {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  padding: clamp(0.7rem, 3vw, 1.5rem);
+  border: 1px solid #a1b88a;
+  border-radius: 1.35rem;
+  background: #9cc279 url("/gardens-assets/farm-bg.svg") center 32% / cover no-repeat;
 }
 
-.garden-slot > header {
+.garden-sky-garden .garden-stage {
+  border-color: #a4aada;
+  background: #b8dafa url("/gardens-assets/sky-bg.svg") center / cover no-repeat;
+}
+
+.garden-stage::before,
+.garden-stage::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 -6% auto;
+  height: 7rem;
+  background: url("/gardens-assets/stage-clouds.svg") 5% 25% / clamp(17rem, 50%, 32rem) auto repeat-x;
+  opacity: 0.76;
+  pointer-events: none;
+  animation: garden-drift 32s ease-in-out infinite alternate;
+}
+
+.garden-stage::after {
+  inset-block-start: 32%;
+  background-position: 70% 40%;
+  opacity: 0.45;
+  animation-duration: 49s;
+  animation-direction: alternate-reverse;
+}
+
+@keyframes garden-drift {
+  from { transform: translateX(-5%); }
+  to { transform: translateX(5%); }
+}
+
+.garden-stations {
   display: flex;
+  justify-content: center;
+  gap: clamp(0.4rem, 5vw, 3.7rem);
+  padding-block: 0.35rem 1.15rem;
+}
+
+.garden-station {
+  display: grid;
+  justify-items: center;
+  width: min(46%, 14rem);
+  min-width: 0;
+}
+
+.garden-building {
+  width: 100%;
+  aspect-ratio: 240 / 177;
+  background: center bottom / contain no-repeat;
+  filter: drop-shadow(0 4px 4px #44674d3d);
+}
+
+.garden-barn { background-image: url("/gardens-assets/farm-barn.svg"); }
+.garden-kitchen { background-image: url("/gardens-assets/farm-kitchen.svg"); }
+
+.garden-station-label,
+.garden-empty {
+  padding: 0.28rem 0.65rem;
+  border: 1px solid #a27656;
+  border-radius: 0.7rem;
+  background: #fff1d5;
+  color: #69422d;
+  font-size: 0.86rem;
+  font-weight: 700;
+  box-shadow: 0 2px 0 #6d4c3940;
+}
+
+.garden-station-label {
+  display: inline-flex;
   align-items: center;
-  gap: 0.7rem;
+  gap: 0.3rem;
+}
+
+.garden-station-label > span {
+  width: 1.25rem;
+  height: 1.25rem;
+  flex: none;
+  background: center / contain no-repeat;
+}
+
+.garden-station-label .garden-egg { background-image: url("/gardens-assets/crop-egg.svg"); }
+.garden-station-label .garden-soup { background-image: url("/gardens-assets/crop-soup.svg"); }
+
+.garden-farm .garden-slot {
+  border-color: #b27b55;
+  box-shadow: 0 3px 0 #87573983;
+}
+
+.garden-sky-garden .garden-slot {
+  border-color: #b6bae0;
+  box-shadow: 0 3px 0 #7777ad26;
+}
+
+.garden-stage .garden-slot:has(.garden-growth-ripe) {
+  border-color: #ad7126;
+  box-shadow: 0 0 0 2px #ffe395, 0 0 16px #ffd681b8;
+}
+
+.garden-plot {
+  height: 8rem;
+  position: relative;
+  isolation: isolate;
+  border-radius: 0.7rem;
+  background: radial-gradient(ellipse at 50% 90%, #ecf1b7 6%, #d1e4a4 70%, #edf2ca);
+  box-shadow: inset 0 0 0 1px #4d784b33;
+}
+
+.garden-sky-garden .garden-plot {
+  height: 9rem;
+  background: radial-gradient(ellipse at 50% 76%, #fdf7ff 6%, #e5e4fc 64%, #d3e5fc);
+  box-shadow: inset 0 0 0 1px #7676ad33;
+}
+
+.garden-bed,
+.garden-growth {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+.garden-bed {
+  bottom: 0.35rem;
+  width: 94%;
+  max-width: 11rem;
+  height: 4.3rem;
+  background: url("/gardens-assets/farm-bed.svg") center / 100% 100% no-repeat;
+}
+
+.garden-sky-garden .garden-bed {
+  bottom: 0.25rem;
+  width: 7rem;
+  height: 5.25rem;
+}
+
+.garden-bed.garden-pot-terracotta { background-image: url("/gardens-assets/pot-terracotta.svg"); }
+.garden-bed.garden-pot-ceramic { background-image: url("/gardens-assets/pot-ceramic.svg"); }
+.garden-bed.garden-pot-silver {
+  background-image: url("/gardens-assets/pot-silver.svg");
+  filter: drop-shadow(0 0 6px #fff9dd);
+}
+
+.garden-growth {
+  bottom: 2.55rem;
+  width: 5.65rem;
+  height: 5.65rem;
+}
+
+.garden-sky-garden .garden-growth {
+  bottom: 3.7rem;
 }
 
 .garden-crop {
-  display: grid;
-  width: 2.6rem;
-  height: 2.6rem;
-  flex-shrink: 0;
-  place-items: center;
-  background: var(--garden-tint);
-  color: var(--garden-accent);
-  font-size: 1.35rem;
-  border-radius: 0.7rem;
+  position: absolute;
+  inset: 0;
+  background: center / contain no-repeat;
+}
+
+.garden-growth-seed .garden-crop { background-image: url("/gardens-assets/crop-seed.svg"); }
+.garden-growth-sprout .garden-crop { background-image: url("/gardens-assets/crop-sprout.svg"); }
+.garden-growth-leaf .garden-crop { background-image: url("/gardens-assets/crop-leaf.svg"); }
+.garden-crop-radish { --ripe-crop: url("/gardens-assets/crop-radish.svg"); }
+.garden-crop-carrot { --ripe-crop: url("/gardens-assets/crop-carrot.svg"); }
+.garden-crop-corn { --ripe-crop: url("/gardens-assets/crop-corn.svg"); }
+.garden-crop-cloudberry { --ripe-crop: url("/gardens-assets/crop-cloudberry.svg"); }
+.garden-growth-ripe .garden-crop {
+  background-image: var(--ripe-crop, url("/gardens-assets/crop-leaf.svg"));
+  filter: drop-shadow(0 0 7px #ffef94);
+}
+
+.garden-growth-ripe .garden-sparkles::before,
+.garden-growth-ripe .garden-sparkles::after {
+  content: "";
+  position: absolute;
+  top: 27%;
+  left: -10%;
+  width: 0.85rem;
+  aspect-ratio: 1;
+  background: #ffed95;
+  clip-path: polygon(50% 0, 63% 36%, 100% 50%, 63% 64%, 50% 100%, 37% 64%, 0 50%, 37% 36%);
+  animation: garden-twinkle 1.8s ease-in-out infinite alternate;
+}
+
+.garden-growth-ripe .garden-sparkles::after {
+  top: 48%;
+  left: 100%;
+  width: 1.1rem;
+  background: #ffcf60;
+  animation-delay: -0.9s;
+}
+
+.garden-water::before,
+.garden-water::after {
+  content: "";
+  position: absolute;
+  bottom: 2.6rem;
+  left: calc(50% + 2.8rem);
+  width: 0.55rem;
+  aspect-ratio: 1;
+  border: 1px solid #4087a4;
+  border-radius: 0 55% 55%;
+  background: radial-gradient(circle at 38% 40%, #f1fcff 13%, #83e9f4 31%, #57b6dc 74%);
+  transform: rotate(45deg);
+  animation: garden-splash 1.9s ease-in-out infinite;
+}
+
+.garden-water::after {
+  left: calc(50% - 3.25rem);
+  width: 0.42rem;
+  animation-delay: -0.8s;
+}
+
+.garden-sky-garden .garden-water::before,
+.garden-sky-garden .garden-water::after { bottom: 3.8rem; }
+
+.garden-bug {
+  position: absolute;
+  top: 24%;
+  left: calc(50% + 2.4rem);
+  width: 0.68rem;
+  height: 0.47rem;
+  border: 1px solid #674564;
+  border-radius: 55%;
+  background: repeating-linear-gradient(90deg, #ad684f 0 2px, #ffcf77 2px 4px);
+  animation: garden-flit 3s ease-in-out infinite alternate;
+}
+
+.garden-bug::before,
+.garden-bug::after {
+  content: "";
+  position: absolute;
+  bottom: 80%;
+  left: 12%;
+  width: 0.38rem;
+  height: 0.55rem;
+  border: 1px solid #7e78a5;
+  border-radius: 60%;
+  background: #fffafa;
+  transform: rotate(-28deg);
+  transform-origin: bottom right;
+  animation: garden-wing 160ms ease-in-out infinite alternate;
+}
+
+.garden-bug::after {
+  left: 45%;
+  animation-delay: -80ms;
+}
+
+@keyframes garden-twinkle {
+  from { opacity: 0.45; transform: scale(0.62); }
+  to { opacity: 1; transform: scale(1.16); }
+}
+
+@keyframes garden-splash {
+  0%, 100% { transform: translateY(0) rotate(45deg); opacity: 0.7; }
+  46% { transform: translateY(-0.65rem) rotate(45deg); opacity: 1; }
+}
+
+@keyframes garden-flit {
+  0% { transform: translate(-0.45rem, 0.1rem) rotate(-13deg); }
+  40% { transform: translate(0.8rem, -0.75rem) rotate(12deg); }
+  73% { transform: translate(0.55rem, 0.65rem) rotate(-7deg); }
+  100% { transform: translate(-0.65rem, -0.3rem) rotate(-16deg); }
+}
+
+@keyframes garden-wing {
+  to { transform: rotate(24deg) scaleY(0.6); }
 }
 
 .garden-controls, .garden-plant, .garden-progress {
@@ -142,19 +398,73 @@
 
 .garden-tiers {
   display: grid;
-  gap: 0.85rem;
+  gap: 0.75rem;
 }
 
 .garden-tier {
+  position: relative;
+  isolation: isolate;
   display: grid;
   gap: 0.65rem;
-  padding: 0.85rem;
-  border-radius: 1.4rem;
-  background: linear-gradient(110deg, var(--garden-tint), #e8f7ff);
+  width: min(100%, 47rem);
+  box-sizing: border-box;
+  margin-inline: auto;
+  padding: 0 clamp(0rem, 2vw, 1rem) clamp(5rem, 12vw, 7.5rem);
+}
+
+.garden-tier::before,
+.garden-tier:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+}
+
+.garden-tier::before {
+  inset: auto 0 0;
+  height: clamp(7.5rem, 27vw, 15rem);
+  background: url("/gardens-assets/sky-cloud.svg") center / 100% 100% no-repeat;
+}
+
+.garden-tier:not(:last-child)::after {
+  inset: auto 18% 0.6rem auto;
+  width: 14%;
+  height: 3.9rem;
+  border-right: 3px solid #eafff2;
+  border-radius: 55%;
+  transform: translateY(52%) rotate(20deg);
+  opacity: 0.77;
 }
 
 .garden-tier > h3 {
+  justify-self: start;
+  padding: 0.35rem 0.75rem;
+  border: 1px solid #b9b6dc;
+  border-radius: 0.75rem;
+  background: #f7f2ff;
   color: var(--garden-accent);
+}
+
+@media (max-width: 640px) {
+  .garden-farm .garden-stage {
+    background:
+      linear-gradient(transparent 70%, #86b76e) center top / 100% 24rem no-repeat,
+      #86b76e url("/gardens-assets/farm-bg.svg") center top / auto 24rem no-repeat;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .garden-stage::before,
+  .garden-stage::after,
+  .garden-growth-ripe .garden-sparkles::before,
+  .garden-growth-ripe .garden-sparkles::after,
+  .garden-water::before,
+  .garden-water::after,
+  .garden-bug,
+  .garden-bug::before,
+  .garden-bug::after {
+    animation: none;
+  }
 }
 
 .garden-game :is(.garden-pot, .garden-inventory, .garden-list) {

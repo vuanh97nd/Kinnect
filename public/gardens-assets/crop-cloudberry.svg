@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <defs><radialGradient id="berry" cx=".34" cy=".27" r=".78"><stop stop-color="#c5e6ff"/><stop offset=".49" stop-color="#8b9ee6"/><stop offset="1" stop-color="#7163aa"/></radialGradient></defs>
+  <ellipse cx="47" cy="90" rx="25" ry="3.5" fill="#4c375a" opacity=".23"/>
+  <g stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M48 89q9-23 5-50" fill="none" stroke="#528c73"/>
+    <path d="M55 48Q27 41 26 19q28-4 29 29m0 1Q53 22 76 16q8 24-21 33M46 84Q23 86 20 67q17-4 26 17m5 1q6-18 25-18-3 17-25 18" fill="#92ccaa" stroke="#548e7c"/>
+    <path d="m33 25 15 14m12 1 11-16m-44 49 11 6" fill="none" stroke="#d0efd1" stroke-width="1.8"/>
+    <path d="M44 40q11-9 21 3 10 0 16 12 6 14-9 22-9 10-22 1-17 2-21-14-4-15 15-24Z" fill="url(#berry)" stroke="#69619c"/>
+    <circle cx="45" cy="56" r="11" fill="url(#berry)" stroke="#7c78b9" stroke-width="1.5"/>
+    <circle cx="63" cy="54" r="10" fill="url(#berry)" stroke="#7c78b9" stroke-width="1.5"/>
+    <circle cx="70" cy="67" r="9" fill="url(#berry)" stroke="#7c78b9" stroke-width="1.5"/>
+    <circle cx="52" cy="70" r="12" fill="url(#berry)" stroke="#7c78b9" stroke-width="1.5"/>
+    <path d="M46 49q2 4 5 5-4 0-5 4-1-4-5-4 4-1 5-5Z" fill="#fff3ca"/>
+  </g>
+</svg>

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 72">
+  <defs><linearGradient id="wood" x2="0" y2="1"><stop stop-color="#dbaa72"/><stop offset="1" stop-color="#a66a52"/></linearGradient><linearGradient id="soil" x2="0" y2="1"><stop stop-color="#93664d"/><stop offset="1" stop-color="#68423f"/></linearGradient></defs>
+  <ellipse cx="92" cy="61" rx="86" ry="9" fill="#66463c" opacity=".24"/>
+  <g stroke="#754d45" stroke-width="2.6" stroke-linejoin="round">
+    <path d="M6 44h172l-4 14q-2 6-9 6H19q-7 0-9-6Z" fill="url(#wood)"/>
+    <path d="m6 43 21-25q3-4 9-4h112q6 0 9 4l21 25q3 7-7 7H13q-10 0-7-7Z" fill="#e8b47b"/>
+    <path d="m24 40 15-18h106l15 18Z" fill="url(#soil)" stroke="#a57455"/>
+    <path d="M39 36q22-12 42-3m18-2q24-6 44 4" fill="none" stroke="#b98460" stroke-width="2" stroke-linecap="round"/>
+    <path d="M27 55q14 0 29 2t34-1m17 3 42-3M39 17h108M17 46h149" fill="none" stroke="#f6c892" stroke-width="1.8" stroke-linecap="round" opacity=".83"/>
+    <path d="M21 51v11m142-11v11" stroke="#875648"/>
+    <path d="M31 54h1m119 0h1" stroke="#74514a" stroke-linecap="round"/>
+  </g>
+</svg>

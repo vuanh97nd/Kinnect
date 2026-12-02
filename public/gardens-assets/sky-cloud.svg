@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 188">
+  <defs><linearGradient id="puff" x2="0" y2="1"><stop stop-color="#fffefa"/><stop offset=".48" stop-color="#f7f8ff"/><stop offset="1" stop-color="#bec1eb"/></linearGradient></defs>
+  <path d="M155 97q4 35-14 43-16 8-9 25m282-80q-8 26 9 46 11 13-1 37" fill="none" stroke="#609f93" stroke-width="3" stroke-linecap="round"/>
+  <path d="M147 135q-18 6-26-6 20-6 26 6m-14 22q7-17 20-13-2 15-20 13m288-24q13-15 28-9-6 16-28 9m6 20q-25 1-29-13 22-4 29 13m-6 11q14-13 24-6-7 14-24 6" fill="#80c5a6" stroke="#609f93" stroke-width="1.5"/>
+  <path d="M31 65q3-19 27-22 11-18 45-12 20-28 64-16 26-13 62-3 49-20 90 1 35-12 66 5 33-6 49 12 36-8 56 13 37 1 41 24 28 12 18 32-7 18-44 17-24 18-65 6-48 24-97 3-46 25-92 2-49 17-93-4-29 12-55-3-29 9-50-8-42 1-45-18-5-17 23-29Z" fill="url(#puff)" stroke="#aaaed7" stroke-width="2"/>
+  <path d="M60 70q34-16 57 0 43-24 82-6 48-22 84 1 29-18 63 0 45-21 81 1 45-11 73 4M98 103q33 5 66-5m208 5q45 8 78-4" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" opacity=".77"/>
+  <path d="M73 91q-16 4-24 0m131 24q31 9 61 0m223-28q20 6 37 0" fill="none" stroke="#adb4e0" stroke-width="2" stroke-linecap="round"/>
+</svg>

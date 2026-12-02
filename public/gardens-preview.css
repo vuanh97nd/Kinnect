@@ -1,0 +1,20 @@
+:root { color-scheme: light; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { margin: 0; background: #f3f6f4; color: #17231b; }
+.preview-shell { max-width: 980px; margin: 0 auto; padding: 18px 16px 40px; }
+.preview-top {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  background: #ffffff; border: 1px solid #d7e2da; border-radius: 16px; padding: 14px 16px; margin-bottom: 14px;
+}
+.preview-title h1 { margin: 0; font-size: 1.2rem; }
+.preview-title p { margin: 4px 0 0; font-size: 0.88rem; color: #4c6254; }
+.preview-auth { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.preview-tabs { display: flex; gap: 10px; margin-bottom: 14px; }
+.preview-btn {
+  border: 1px solid #c6d4ca; background: #ffffff; color: #17231b; border-radius: 12px;
+  padding: 9px 14px; font-weight: 600; cursor: pointer; font-size: 0.92rem;
+}
+.preview-btn.primary { background: #1e7d4f; border-color: #1e7d4f; color: #ffffff; }
+.preview-btn.active { background: #145c39; border-color: #145c39; color: #ffffff; }
+.preview-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.preview-status { font-size: 0.9rem; color: #365242; }
+.preview-error { background: #fdecec; color: #8c1d18; border: 1px solid #f5c2c0; border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; }

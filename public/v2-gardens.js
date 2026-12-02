@@ -3,13 +3,16 @@ const games = {
   "sky-garden": { name: "Khu Vườn Trên Mây", icon: "☁️" },
 };
 const crops = {
-  radish: { name: "Củ cải", icon: "🌱" },
-  cloudberry: { name: "Quả mây", icon: "🫐" },
+  radish: "Củ cải",
+  carrot: "Cà rốt",
+  corn: "Bắp",
+  cloudberry: "Quả mây",
 };
+const potArt = { terracotta: "terracotta", ceramic: "ceramic", silver_cloud: "silver" };
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
 })[ch]);
-const cropName = id => Object.hasOwn(crops, id) ? crops[id].name : id;
+const cropName = id => Object.hasOwn(crops, id) ? crops[id] : id;
 const revisionOf = state => state?.revision ?? state?.version;
 const validRevision = value => Number.isSafeInteger(value) && value >= 0;
 const number = value => Number(value ?? 0).toLocaleString("vi-VN");
@@ -47,6 +50,16 @@ function countdown(readyAtMs, now) {
   const minutes = hours ? wholeMinutes % 60 : wholeMinutes;
   const time = `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
   return hours ? `${hours}:${time.padStart(5, "0")}` : time;
+}
+
+function growthStage(job, now) {
+  if (!job) return "empty";
+  if (job.readyAtMs <= now) return "ripe";
+  const start = job.startedAtMs ?? job.plantedAtMs;
+  if (!Number.isFinite(start) || !(job.readyAtMs > start)) return "seed";
+  const progress = (now - start) / (job.readyAtMs - start);
+  if (progress < 1 / 3) return "seed";
+  return progress < 2 / 3 ? "sprout" : "leaf";
 }
 
 function button(label, command, key = "", disabled = false) {
@@ -120,7 +133,8 @@ function renderOrders(orders, busy) {
 function renderSlot(slot, { sky, friend, busy, seeds, now, quota, allowFriendHelpHarvest, helped }) {
   const { slotId, job, pot } = slot;
   const ready = job && countdown(job.readyAtMs, now);
-  const cropIcon = job ? (Object.hasOwn(crops, job.cropId) ? crops[job.cropId].icon : "🌿") : (sky ? "🪴" : "▫");
+  const crop = job && Object.hasOwn(crops, job.cropId) ? job.cropId : "generic";
+  const material = Object.hasOwn(potArt, pot?.quality) ? potArt[pot.quality] : "terracotta";
   let controls = "";
   if (!job && !friend && seeds.length) {
     controls = `<div class="garden-plant"><label>Hạt giống
@@ -142,7 +156,16 @@ function renderSlot(slot, { sky, friend, busy, seeds, now, quota, allowFriendHel
   if (sky && !friend && pot?.canUpgrade) controls += button("Nâng cấp chậu", "upgrade-pot", slotId, busy);
 
   return `<article class="garden-slot">
-    <header><span class="garden-crop" aria-hidden="true">${cropIcon}</span><div>
+    <div class="garden-plot" aria-hidden="true">
+      <span class="garden-bed${sky ? ` garden-pot-${material}` : ""}"></span>
+      <span class="garden-growth garden-growth-${growthStage(job, now)}" data-growth="${esc(slotId)}">
+        <span class="garden-crop garden-crop-${crop}"></span>
+        <span class="garden-sparkles"></span>
+      </span>
+      ${job?.wateredAtMs != null ? '<span class="garden-water"></span>' : ""}
+      ${sky && job?.hasBug ? '<span class="garden-bug"></span>' : ""}
+    </div>
+    <header><div>
       <h4>${sky ? "Chậu" : "Ô đất"} ${esc(slotId)}</h4>
       <p>${job ? esc(cropName(job.cropId)) : "Đang trống"}</p></div>
     </header>
@@ -160,8 +183,17 @@ function renderBoard(state, context) {
   const seeds = (data.inventory ?? []).filter(item => item.itemId.startsWith("seed:") && item.quantity > 0)
     .map(item => ({ cropId: item.itemId.slice(5), quantity: item.quantity }));
   const slot = value => renderSlot(value, { ...context, seeds });
-  if (!data.slots.length) return "<p>Khu vườn chưa có chỗ trồng.</p>";
-  if (!context.sky) return `<div class="garden-grid">${data.slots.map(slot).join("")}</div>`;
+  if (!context.sky) return `<div class="garden-stage">
+    <div class="garden-stations">
+      <div class="garden-station"><span class="garden-building garden-barn" aria-hidden="true"></span>
+        <span class="garden-station-label"><span class="garden-egg" aria-hidden="true"></span>Chuồng gà</span></div>
+      <div class="garden-station"><span class="garden-building garden-kitchen" aria-hidden="true"></span>
+        <span class="garden-station-label"><span class="garden-soup" aria-hidden="true"></span>Bếp nấu súp</span></div>
+    </div>
+    ${data.slots.length ? `<div class="garden-grid">${data.slots.map(slot).join("")}</div>`
+      : '<p class="garden-empty">Khu vườn chưa có chỗ trồng.</p>'}</div>`;
+
+  if (!data.slots.length) return '<div class="garden-stage"><p class="garden-empty">Khu vườn chưa có chỗ trồng.</p></div>';
 
   const tiers = new Map();
   for (const item of data.slots) {
@@ -169,8 +201,8 @@ function renderBoard(state, context) {
     if (!tiers.has(tier)) tiers.set(tier, []);
     tiers.get(tier).push(item);
   }
-  return `<div class="garden-tiers">${Array.from(tiers).sort(([a], [b]) => a - b).map(([tier, slots]) =>
-    `<section class="garden-tier"><h3>Tầng mây ${esc(tier)}</h3><div class="garden-grid">${slots.map(slot).join("")}</div></section>`).join("")}</div>`;
+  return `<div class="garden-stage"><div class="garden-tiers">${Array.from(tiers).sort(([a], [b]) => a - b).map(([tier, slots]) =>
+    `<section class="garden-tier"><h3>Tầng mây ${esc(tier)}</h3><div class="garden-grid">${slots.map(slot).join("")}</div></section>`).join("")}</div></div>`;
 }
 
 function renderLeaderboard(board, people, myId) {
@@ -269,6 +301,11 @@ export function mountGarden(host, gameId, options = {}) {
     for (const label of host.querySelectorAll("[data-countdown]")) {
       const value = countdown(slots.get(label.dataset.countdown)?.job?.readyAtMs, time);
       if (label.textContent !== value) label.textContent = value;
+    }
+    for (const art of host.querySelectorAll("[data-growth]")) {
+      const stage = growthStage(slots.get(art.dataset.growth)?.job, time);
+      const classes = `garden-growth garden-growth-${stage}`;
+      if (art.className !== classes) art.className = classes;
     }
     for (const action of host.querySelectorAll(activeFriend ? '[data-garden="harvest_friend"]' : '[data-garden="harvest"]')) {
       const job = slots.get(action.dataset.key)?.job;

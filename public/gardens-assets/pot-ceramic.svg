@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 84">
+  <defs><linearGradient id="jade"><stop stop-color="#dcf3ca"/><stop offset=".35" stop-color="#9cd6b2"/><stop offset=".75" stop-color="#61aaa0"/><stop offset="1" stop-color="#42898d"/></linearGradient></defs>
+  <ellipse cx="56" cy="75" rx="36" ry="6" fill="#51648b" opacity=".25"/>
+  <g stroke="#3e7777" stroke-width="2.3" stroke-linejoin="round">
+    <path d="M19 29h74q0 35-23 46H42Q19 64 19 29Z" fill="url(#jade)"/>
+    <path d="M29 42q27 10 55 0m-47 26q20 5 38 0" fill="none" stroke="#e2f4cf" stroke-width="2"/>
+    <path d="M56 64Q39 63 36 50q12 0 20 10-9-12 0-20 9 8 0 20 8-10 20-10-3 13-20 14Z" fill="#f0dfac" stroke="#6d9c8b" stroke-width="1.5"/>
+    <path d="M44 60q12 7 24 0" fill="none" stroke="#ffedbf" stroke-linecap="round"/>
+    <path d="M16 24h80v7q-8 10-40 10T16 31Z" fill="#a4d9b8"/>
+    <ellipse cx="56" cy="24" rx="40" ry="10" fill="#d8f0c7"/>
+    <ellipse cx="56" cy="24" rx="32" ry="6" fill="#61534f" stroke="#699f92" stroke-width="1.7"/>
+    <path d="m30 35 8 2" stroke="#f0f8d6" stroke-linecap="round"/>
+  </g>
+</svg>
