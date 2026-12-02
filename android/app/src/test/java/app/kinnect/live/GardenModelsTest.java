@@ -169,6 +169,30 @@ public class GardenModelsTest {
     assertEquals(0, clock.remainingMs(15_000));
   }
 
+  @Test public void growthStageChangesAtEachThirdAndRipensAtTheDeadline() {
+    long plantedAt = 1_000;
+    long readyAt = 4_000;
+    assertEquals(0, GardenCanvasView.growthStage(999, plantedAt, readyAt));
+    assertEquals(0, GardenCanvasView.growthStage(plantedAt, plantedAt, readyAt));
+    assertEquals(0, GardenCanvasView.growthStage(1_999, plantedAt, readyAt));
+    assertEquals(1, GardenCanvasView.growthStage(2_000, plantedAt, readyAt));
+    assertEquals(1, GardenCanvasView.growthStage(2_999, plantedAt, readyAt));
+    assertEquals(2, GardenCanvasView.growthStage(3_000, plantedAt, readyAt));
+    assertEquals(2, GardenCanvasView.growthStage(3_999, plantedAt, readyAt));
+    assertEquals(3, GardenCanvasView.growthStage(readyAt, plantedAt, readyAt));
+    assertEquals(3, GardenCanvasView.growthStage(4_001, plantedAt, readyAt));
+  }
+
+  @Test public void growthStageHandlesShortAndImmediateTimers() {
+    assertEquals(0, GardenCanvasView.growthStage(2_000, 2_000, 2_001));
+    assertEquals(3, GardenCanvasView.growthStage(2_001, 2_000, 2_001));
+    assertEquals(0, GardenCanvasView.growthStage(1_999, 2_000, 2_000));
+    assertEquals(3, GardenCanvasView.growthStage(2_000, 2_000, 2_000));
+    assertEquals(0, GardenCanvasView.growthStage(2_001, 2_000, 2_004));
+    assertEquals(1, GardenCanvasView.growthStage(2_002, 2_000, 2_004));
+    assertEquals(2, GardenCanvasView.growthStage(2_003, 2_000, 2_004));
+  }
+
   @Test public void requestIdsAreUniqueVersionFourUuids() {
     Set<String> ids = new HashSet<>();
     for (int i = 0; i < 256; i++) {
