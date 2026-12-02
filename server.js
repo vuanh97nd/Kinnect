@@ -185,7 +185,15 @@ export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSend
       const requestUrl = new URL(req.url, "http://localhost");
       const gardenLink = /^\/games\/(farm|sky-garden)$/.exec(requestUrl.pathname);
       let path = requestUrl.pathname;
+      if (gardenLink && (req.method === "GET" || req.method === "HEAD") &&
+          /\btext\/html\b/i.test(req.headers.accept ?? "")) {
+        const query = new URLSearchParams({ garden: gardenLink[1] });
+        for (const visit of requestUrl.searchParams.getAll("visit")) query.append("visit", visit);
+        res.writeHead(302, { Location: "/v2?" + query, "Cache-Control": "no-store", Vary: "Accept" });
+        return res.end();
+      }
       if (gardenLink && req.method === "GET") {
+        res.setHeader("Vary", "Accept");
         const visits = requestUrl.searchParams.getAll("visit");
         const suffix = visits.length === 0 ? "me"
           : visits.length === 1 && /^[A-Za-z0-9_-]{1,96}$/.test(visits[0]) ? "friends/" + visits[0] : "invalid";

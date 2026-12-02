@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { mountGarden } from "../public/v2-gardens.js";
-import { openGardenGame } from "../public/v2-games.js";
+import { bootstrapGardens, openGardenGame, parseGardenDeepLink } from "../public/v2-games.js";
 import { gardenAssetPath } from "../cloud-gateway/public-router.js";
 import gateway from "../cloud-gateway/worker.js";
 import { createApp } from "../server.js";
@@ -17,6 +17,251 @@ const state = (gameId, version, extra = {}) => ({
   inventory: [{ itemId: "seed:radish", quantity: 1 }],
   slots: [{ slotId: 1, job: null }],
   ...extra,
+});
+
+test("both Web v2 entry points load the Garden module after the app", async () => {
+  for (const file of ["index.html", "v2.html"]) {
+    const html = await readFile(new URL("../public/" + file, import.meta.url), "utf8");
+    assert.match(html, /<script src="\/v2\.js"><\/script>\s*<script type="module" src="\/v2-games\.js"><\/script>/);
+  }
+
+  const app = createApp({ allowBrowserApp: true });
+  try {
+    app.server.listen(0, "127.0.0.1");
+    await once(app.server, "listening");
+    const origin = "http://127.0.0.1:" + app.server.address().port;
+    const page = await fetch(origin + "/games/farm?visit=friend_1", { headers: { Accept: "text/html" } });
+    assert.equal(page.url, origin + "/v2?garden=farm&visit=friend_1");
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /<script type="module" src="\/v2-games\.js\?v=[a-f0-9]+"><\/script>/);
+  } finally {
+    app.wss.close();
+    await new Promise(resolve => app.server.close(resolve));
+    app.social.close();
+  }
+});
+
+test("Garden deep links parse a game and validate the optional visit", () => {
+  assert.deepEqual(parseGardenDeepLink("/games/farm"), { gameId: "farm", visitOwnerId: null });
+  assert.deepEqual(parseGardenDeepLink("/games/sky-garden?visit=friend_1"),
+    { gameId: "sky-garden", visitOwnerId: "friend_1" });
+  assert.deepEqual(parseGardenDeepLink("?garden=sky-garden&visit=friend_2"),
+    { gameId: "sky-garden", visitOwnerId: "friend_2" });
+  assert.deepEqual(parseGardenDeepLink("/v2?s=inbox&garden=farm&visit=" + "a-".repeat(48)),
+    { gameId: "farm", visitOwnerId: "a-".repeat(48) });
+  for (const invalid of ["/games/other", "/games/farm/extra", "/other?garden=farm",
+    "?garden=other", "?garden=farm&garden=sky-garden", "/games/farm?visit=",
+    "/games/farm?visit=friend%2F1", "/games/farm?visit=a&visit=b", "?garden=farm&visit=" + "x".repeat(97)]) {
+    assert.equal(parseGardenDeepLink(invalid), null, invalid);
+  }
+});
+
+function shellBrowser(path = "/v2", statuses = { farm: 200, "sky-garden": 200 }) {
+  const location = new URL(path, "https://app.kinnect.io.vn");
+  const document = new EventTarget();
+  const requests = [];
+  let notify;
+  class Element extends EventTarget {
+    constructor(tag) {
+      super();
+      this.tag = tag;
+      this.ownerDocument = document;
+      this.dataset = {};
+      this.childNodes = [];
+      this.attributes = new Map();
+      this.className = "";
+    }
+    setAttribute(name, value) { this.attributes.set(name, value); }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
+    hasAttribute(name) { return this.attributes.has(name); }
+    insertBefore(node, before) {
+      this.childNodes.splice(before ? this.childNodes.indexOf(before) : this.childNodes.length, 0, node);
+      node.parent = this;
+    }
+    append(...nodes) { nodes.forEach(node => this.insertBefore(node, null)); }
+    appendChild(node) { this.append(node); }
+    remove() {
+      this.parent.childNodes.splice(this.parent.childNodes.indexOf(this), 1);
+      this.parent = null;
+    }
+    matches(selector) {
+      return selector.split(",").some(value => {
+        const term = value.trim();
+        if (term === 'button.primary[data-value="studio"]') return this.dataset.value === "studio";
+        if (term === "a[href]") return this.tag === "a" && this.hasAttribute("href");
+        if (term === "[data-garden-link]") return !!this.dataset.gardenLink;
+        if (term === ".v2-bubble > p") return this.tag === "p" && this.parent?.matches(".v2-bubble");
+        const [tag, className] = term.split(".");
+        return (!tag || this.tag === tag) && (!className || this.className.split(" ").includes(className));
+      });
+    }
+    closest(selector) { return this.matches(selector) ? this : this.parent?.closest(selector); }
+    querySelectorAll(selector) {
+      return this.childNodes.flatMap(node => node instanceof Element
+        ? [...(node.matches(selector) ? [node] : []), ...node.querySelectorAll(selector)] : []);
+    }
+    querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
+    contains(element) { return element === this || !!element.parent && this.contains(element.parent); }
+    focus() { document.activeElement = this; }
+    get isConnected() { return document.body.contains(this); }
+    click() { this.dispatchEvent(new Event("click")); }
+  }
+  document.defaultView = {
+    location,
+    async fetch(url) {
+      requests.push(url);
+      return { status: statuses[url.split("/").at(-2)] };
+    },
+    MutationObserver: class {
+      constructor(callback) { notify = callback; }
+      observe() {}
+    },
+  };
+  document.createElement = tag => new Element(tag);
+  document.createTextNode = data => ({
+    nodeType: 3, data,
+    replaceWith(...nodes) {
+      for (const node of nodes) this.parent.insertBefore(node, this);
+      this.parent.childNodes.splice(this.parent.childNodes.indexOf(this), 1);
+    },
+  });
+  document.head = new Element("head");
+  document.body = new Element("body");
+  document.getElementById = id => document.head.childNodes.find(node => node.id === id);
+  const root = new Element("main");
+  document.body.append(root);
+  return {
+    root, document, requests,
+    render(auth = false) {
+      for (const child of [...root.childNodes]) child.remove();
+      if (auth) {
+        const wall = new Element("div");
+        wall.className = "native-auth-shell";
+        root.append(wall);
+      } else {
+        const side = new Element("nav"), top = new Element("div");
+        side.className = "side";
+        top.className = "top-actions";
+        const create = new Element("button"), account = new Element("button");
+        create.dataset.value = "studio";
+        account.className = "account-button";
+        side.append(create);
+        top.append(account);
+        root.append(side, top);
+      }
+      notify?.([]);
+    },
+    notify: records => notify(records),
+    event(type, properties) {
+      const event = new Event(type, { cancelable: true });
+      for (const [name, value] of Object.entries(properties)) Object.defineProperty(event, name, { value });
+      document.dispatchEvent(event);
+      return event;
+    },
+  };
+}
+
+test("launchers survive rerenders and close the overlay with disposal and focus restoration", async () => {
+  const ui = shellBrowser();
+  const mounts = [], disposals = [];
+  bootstrapGardens(ui.root, { openGame(host, gameId, options) {
+    mounts.push({ host, gameId, ...options });
+    return { dispose: () => disposals.push(gameId) };
+  } });
+  ui.render(true);
+  assert.deepEqual(ui.requests, []);
+  ui.render();
+  await flush();
+  assert.deepEqual(ui.requests, ["/api/games/gardens/farm/me"]);
+  ui.render();
+  ui.notify([]);
+  assert.equal(ui.root.querySelectorAll(".garden-nav-launch").length, 1);
+  const side = ui.root.querySelector("nav.side");
+  const top = ui.root.querySelector(".top-actions");
+  assert.equal(side.childNodes[0].className, "cursor-interaction garden-nav-launch");
+  assert.equal(top.childNodes[0].className, "cursor-interaction garden-top-launch icon");
+  assert.equal(ui.document.head.childNodes.length, 1);
+  top.childNodes[0].click();
+  await flush();
+  const overlay = ui.document.body.querySelector(".garden-shell-overlay");
+  const back = overlay.querySelector(".garden-shell-back");
+  assert.equal(overlay.getAttribute("role"), "dialog");
+  assert.equal(overlay.getAttribute("aria-modal"), "true");
+  assert.equal(ui.root.inert, true);
+  assert.equal(ui.document.activeElement, back);
+  assert.equal(mounts[0].host, overlay.querySelector(".garden-shell-host"));
+  assert.equal(mounts[0].visitOwnerId, null);
+  overlay.querySelectorAll(".garden-shell-back")[1].click();
+  await flush();
+  assert.deepEqual(disposals, ["farm"]);
+  assert.equal(mounts[1].gameId, "sky-garden");
+  assert.equal(overlay.isConnected, false);
+  assert.equal(ui.event("keydown", { key: "Escape" }).defaultPrevented, true);
+  assert.deepEqual(disposals, ["farm", "sky-garden"]);
+  assert.equal(ui.root.inert, false);
+  assert.equal(ui.document.activeElement, top.childNodes[0]);
+  side.childNodes[0].click();
+  await flush();
+  ui.document.body.querySelector(".garden-shell-back").click();
+  assert.deepEqual(disposals, ["farm", "sky-garden", "farm"]);
+  assert.equal(ui.document.activeElement, side.childNodes[0]);
+  assert.equal(ui.document.body.querySelector(".garden-shell-overlay"), null);
+  assert.equal(ui.requests.length, 2);
+});
+
+test("the Sky Garden fallback handles boot and delegated links and cleans up on logout", async () => {
+  const ui = shellBrowser("/v2?garden=sky-garden&visit=friend_2", { farm: 404, "sky-garden": 200 });
+  const visits = [], disposed = [];
+  let finishMount;
+  bootstrapGardens(ui.root, { openGame(_host, gameId, { visitOwnerId }) {
+    visits.push([gameId, visitOwnerId]);
+    return new Promise(resolve => { finishMount = () => resolve(() => disposed.push(visitOwnerId)); });
+  } });
+  ui.render();
+  await flush();
+  finishMount();
+  await flush();
+  assert.deepEqual(visits, [["sky-garden", "friend_2"]]);
+  ui.event("keydown", { key: "Escape" });
+  const chat = ui.document.createElement("div");
+  chat.className = "v2-bubble";
+  const paragraph = ui.document.createElement("p");
+  paragraph.append(ui.document.createTextNode("Mời bạn ghé vườn! https://app.kinnect.io.vn/games/sky-garden?visit=friend_1"));
+  chat.append(paragraph);
+  ui.root.append(chat);
+  ui.notify([{ target: ui.root, addedNodes: [chat] }]);
+  const link = paragraph.querySelector("a");
+  assert.equal(link.href, "https://app.kinnect.io.vn/games/sky-garden?visit=friend_1");
+  link.setAttribute("href", link.href);
+  ui.notify([{ target: paragraph, addedNodes: [link] }]);
+  assert.equal(paragraph.querySelectorAll("a").length, 1);
+  assert.equal(ui.event("click", { target: link, button: 0 }).defaultPrevented, true);
+  await flush();
+  assert.deepEqual(visits.at(-1), ["sky-garden", "friend_1"]);
+  ui.render(true);
+  assert.equal(ui.document.body.querySelector(".garden-shell-overlay"), null);
+  finishMount();
+  await flush();
+  assert.deepEqual(disposed, ["friend_2", "friend_1"]);
+  ui.render();
+  await flush();
+  assert.equal(ui.requests.length, 4);
+  assert.equal(visits.length, 2);
+});
+
+test("disabled and unauthenticated sessions keep Garden controls and assets unloaded", async () => {
+  for (const status of [404, 401]) {
+    const ui = shellBrowser("/v2?garden=farm", { farm: status, "sky-garden": 404 });
+    bootstrapGardens(ui.root, { openGame: () => assert.fail("Garden mounted") });
+    ui.render();
+    await flush();
+    ui.render();
+    await flush();
+    assert.equal(ui.requests.length, status === 404 ? 2 : 1);
+    assert.equal(ui.root.querySelector(".garden-top-launch"), null);
+    assert.equal(ui.document.head.childNodes.length, 0);
+    assert.equal(ui.document.body.querySelector(".garden-shell-overlay"), null);
+  }
 });
 
 function browser(handler, view) {

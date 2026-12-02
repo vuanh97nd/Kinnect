@@ -1,3 +1,62 @@
+html:has(#kn[inert] .app):has(> body > .garden-shell-overlay) { scrollbar-gutter: auto; }
+body:has(> .garden-shell-overlay) { overflow: hidden; }
+.garden-shell-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 11000;
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  height: 100dvh;
+  background: #503015;
+  font: 600 .875rem/1.4 system-ui, sans-serif;
+}
+.garden-shell-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem .6rem;
+  padding: max(.45rem, env(safe-area-inset-top)) max(.65rem, env(safe-area-inset-right)) .45rem max(.65rem, env(safe-area-inset-left));
+  background: linear-gradient(#784929, #503015);
+}
+.garden-shell-back {
+  min-height: 44px;
+  padding: .35rem .9rem;
+  border: 1px solid #d5a265;
+  border-bottom: 3px solid #ae7540;
+  border-radius: 2rem;
+  color: #45270f;
+  background: linear-gradient(#fff4d6, #f0d4a4);
+  font: inherit;
+  cursor: pointer;
+}
+.garden-shell-back:hover { background: #fff4d6; }
+.garden-shell-back:focus-visible { outline: 2px solid #fff4d6; outline-offset: 2px; }
+.garden-shell-host {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: #f0d4a4;
+}
+.garden-shell-host > .garden-game {
+  min-height: 100%;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.garden-shell-host .garden-stage { flex-shrink: 0; }
+.garden-shell-host[role="alert"] { padding: 1rem; color: #45270f; }
+
+#kn .app nav.side > .garden-nav-launch { white-space: normal; }
+#kn .app .top-actions > button.icon.garden-top-launch { display: inline-flex; }
+.garden-top-launch svg { width: 20px; height: 20px; }
+@media (max-width: 420px) {
+  #kn#kn .app[data-device="mobile"] .top-actions > .garden-top-launch.icon {
+    width: 32px;
+    min-width: 32px;
+    flex-basis: 32px;
+    padding-inline: 5px;
+  }
+}
+
 .garden-game {
   --garden-ink: #45270f;
   --garden-muted: #684525;

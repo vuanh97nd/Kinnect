@@ -248,7 +248,11 @@ test('gateway fetches only the public garden assets from the configured origin w
     return new Response(request.method === 'HEAD' ? null : 'asset', { headers: { 'Set-Cookie': 'injected=1', ETag: '"garden"' } });
   });
   const env = { PUBLIC_BASIC_API: 'true', LEGACY_ORIGIN: origin };
-  for (const [asset, method] of [['/v2-gardens.js', 'GET'], ['/v2-gardens.css', 'HEAD'], ['/v2-games.js', 'GET']]) {
+  for (const [asset, method] of [
+    ['/v2-gardens.js', 'GET'], ['/v2-gardens.css', 'HEAD'], ['/v2-games.js', 'GET'],
+    ...['/gardens-assets/farm-world.webp', '/gardens-assets/bug-sprite.png']
+      .flatMap(asset => ['GET', 'HEAD'].map(method => [asset, method])),
+  ]) {
     const response = await gateway.fetch(new Request(origin + asset + '?v=3', {
       method, headers: { Cookie: 'private=1', Authorization: 'Bearer private', 'X-Kinnect-Preview': 'spoof', 'If-None-Match': '"previous"' }
     }), env);
@@ -257,12 +261,13 @@ test('gateway fetches only the public garden assets from the configured origin w
     assert.equal(response.headers.get('Set-Cookie'), null);
     assert.equal(await response.text(), method === 'HEAD' ? '' : 'asset');
     assert.equal(calls.at(-1).url, origin + asset + '?v=3');
+    assert.equal(calls.at(-1).method, method);
     assert.deepEqual([...calls.at(-1).headers], [['if-none-match', '"previous"']]);
   }
   assert.equal((await gateway.fetch(new Request(origin + '/v2-gardens.js?redirect'), env)).status, 503);
   assert.equal((await gateway.fetch(new Request(origin + '/v2-gardens.js', { method: 'POST' }), env)).status, 405);
   assert.equal((await gateway.fetch(new Request(origin + '/v2-gardens.js/extra'), env)).status, 401);
-  assert.equal(calls.length, 4);
+  assert.equal(calls.length, 8);
 });
 
 test('Node SQLite and the Cloud Postgres adapter agree on actions, idempotency, privacy and ranking', async t => {

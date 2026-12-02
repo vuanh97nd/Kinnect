@@ -1,3 +1,5 @@
+import { loadGardenStyles } from "./v2-games.js";
+
 const games = {
   farm: { name: "Nông Trại" },
   "sky-garden": { name: "Khu Vườn Trên Mây" },
@@ -16,16 +18,6 @@ const cropName = id => Object.hasOwn(crops, id) ? crops[id] : id;
 const revisionOf = state => state?.revision ?? state?.version;
 const validRevision = value => Number.isSafeInteger(value) && value >= 0;
 const number = value => Number(value ?? 0).toLocaleString("vi-VN");
-
-function loadStyles(document) {
-  if (document.getElementById("kn-gardens-css")) return;
-  const link = document.createElement("link");
-  link.id = "kn-gardens-css";
-  link.rel = "stylesheet";
-  link.href = "/v2-gardens.css";
-  link.addEventListener("error", () => link.remove(), { once: true });
-  document.head.appendChild(link);
-}
 
 function snapshot(data, previous, now, minimum = 0) {
   const revision = revisionOf(data);
@@ -489,7 +481,7 @@ export function mountGarden(host, gameId, options = {}) {
   let myId = options.me?.id;
 
   if (options.signal?.aborted) return () => {};
-  loadStyles(host.ownerDocument);
+  loadGardenStyles(host.ownerDocument);
 
   async function api(path, body) {
     const response = await request(path, {
@@ -935,8 +927,8 @@ export function mountGarden(host, gameId, options = {}) {
   }
 
   const query = new URLSearchParams(globalThis.location?.search);
-  const visits = query.getAll("visit");
-  const initialVisit = options.visit ?? (visits.length === 1 ? visits[0] : undefined);
+  const visits = Object.hasOwn(options, "visitOwnerId") ? [] : query.getAll("visit");
+  const initialVisit = options.visitOwnerId ?? options.visit ?? (visits.length === 1 ? visits[0] : undefined);
   if (initialVisit !== undefined || visits.length > 1) {
     if (typeof initialVisit === "string" && visitId.test(initialVisit)) {
       activeFriend = initialVisit;
