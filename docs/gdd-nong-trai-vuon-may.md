@@ -14,8 +14,8 @@ Một khu vườn để ghé vài phút mỗi ngày. Người chơi chạm vào 
 
 | Feature | Status | Vị trí và hành vi | Docs |
 | --- | --- | --- | --- |
-| HUD và ngăn kéo | implemented | Vàng, điểm tuần, lượt giúp và âm thanh trên HUD. Cửa hàng, kho, đơn NPC, bạn bè và cài đặt mở theo yêu cầu. | [Luồng và quyền truy cập](thiet-ke-nong-trai-vuon-may.md) |
-| Cảnh tương tác | implemented | Ô đất, chậu, bọ và trạm có điểm chạm. Thanh dưới cảnh hiện trạng thái và thao tác của đối tượng đang chọn. | [Vòng chơi](#vòng-chơi) |
+| HUD và ngăn kéo | implemented | Bảng tên, vàng, điểm tuần và lượt giúp nổi ở góc trái. Âm thanh và các ngăn kéo giấy da nằm ở cụm góc phải. Huy hiệu Đơn NPC đếm đơn có thể giao. | [Luồng và quyền truy cập](thiet-ke-nong-trai-vuon-may.md) |
+| Cảnh tương tác | implemented | Tranh toàn cảnh trải dưới ô đất, chậu, bọ và trạm. Ô hoặc chậu được chọn có quầng sáng và mũi tên. Khay dưới cảnh hiển thị lượng hạt còn lại và gieo bằng một lần chạm. | [Vòng chơi](#vòng-chơi) |
 | Phản hồi hành động | implemented | Phản hồi sau xác nhận từ máy chủ. Phần thưởng hiển thị từ dữ liệu phiên chơi và âm thanh lưu tùy chọn theo trình duyệt. | [Art Bible](#art-bible) |
 
 ## Art Bible
@@ -30,14 +30,14 @@ Một khu vườn để ghé vài phút mỗi ngày. Người chơi chạm vào 
 
 | Nhóm asset | Kiểm kê |
 | --- | --- |
-| Phông cảnh | `farm-bg.svg`, `sky-bg.svg`, `stage-clouds.svg`, `sky-cloud.svg`. |
-| Vật thể | `farm-barn.svg`, `farm-kitchen.svg`, `farm-bed.svg`, `pot-{terracotta,ceramic,silver}.svg`. |
-| Vụ mùa | `crop-{seed,sprout,leaf,radish,carrot,corn,cloudberry,egg,soup}.svg`. |
-| Hiệu ứng | Cánh quạt, khói, bọ, sao và hạt dựng bằng CSS. SFX tổng hợp qua Web Audio. |
+| Phông cảnh | Tranh 16:9 `farm-world.webp`, `sky-world.webp` và lớp mây `stage-clouds.svg`. |
+| Vật thể | `farm-barn.png`, `farm-kitchen.png`, `farm-bed.png`, `sky-cloud-tier.png`, `pot-{terracotta,ceramic,silver}.png` và `bug-sprite.png`. |
+| Vụ mùa | `crop-{radish,carrot,corn,cloudberry}.png` cho cây chín và khay hạt. Giữ `crop-{seed,sprout,leaf,egg,soup}.svg` cho giai đoạn non và vật phẩm trạm. |
+| Hiệu ứng | Khói, sao, bụi nắng và mũi tên chuyển động bằng `transform` và `opacity`. SFX tổng hợp qua Web Audio. |
 
-SVG lấy từ [asset trong repo](../public/gardens-assets/) tại baseline `4681b922`. Cánh quạt và khói tách khỏi phông tĩnh để chuyển động bằng `transform` và `opacity`.
+Web v2 tải tranh và vật thể cùng nguồn từ [bộ minh họa](../public/gardens-assets/) tại baseline `4e4cbecd`.
 
-**Ngân sách thiết kế** Mục tiêu 60 fps (16,7 ms/khung hình), mốc duyệt 1280 px và 390 px, điểm chạm tối thiểu 44 px. SVG tổng dưới 32 KiB, tối đa 3 cụm hiệu ứng × 6 hạt, đồng hồ cập nhật mỗi 250 ms. Chế độ giảm chuyển động dùng trạng thái và chữ thưởng tĩnh.
+**Ngân sách thiết kế** Mục tiêu 60 fps (16,7 ms/khung hình), mốc duyệt 1280 px và 390 px, chiều cao nút trong sân tối thiểu 44 px. Tối đa 3 cụm hiệu ứng × 6 hạt, đồng hồ cập nhật mỗi 250 ms. Chế độ giảm chuyển động dùng trạng thái, mũi tên và chữ thưởng tĩnh.
 
 ## Decisions
 
@@ -46,3 +46,5 @@ SVG lấy từ [asset trong repo](../public/gardens-assets/) tại baseline `468
 ## Change log
 
 **0.1 · 02/12/2026** Thiết kế HUD, sân chơi tương tác, phản hồi hành động và Art Bible cho Web v2.
+
+**0.2 · 02/12/2026** Tranh toàn cảnh, HUD nổi nền gỗ, ngăn kéo giấy da và khay hạt một chạm cho Web v2.

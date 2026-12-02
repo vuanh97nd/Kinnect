@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { mountGarden } from "../public/v2-gardens.js";
 import { openGardenGame } from "../public/v2-games.js";
 import { gardenAssetPath } from "../cloud-gateway/public-router.js";
@@ -27,7 +27,6 @@ function browser(handler, view) {
   const countdown = { dataset: { countdown: "1" }, textContent: "" };
   const growth = { dataset: { growth: "1" }, className: "" };
   const harvest = { dataset: { key: "1" }, disabled: true };
-  const select = { dataset: { seeds: "1" }, value: "radish" };
   const stationTimers = [];
   const stationButtons = [];
   const privacy = [];
@@ -63,7 +62,6 @@ function browser(handler, view) {
   };
   host.contains = () => true;
   host.querySelectorAll = selector => ({
-    "[data-seeds]": [select],
     "[data-countdown]": [countdown],
     "[data-growth]": [growth],
     "[data-scene-object]": Array.from(host.innerHTML?.matchAll(/data-scene-object="([^"]+)"/g) ?? [],
@@ -88,12 +86,18 @@ function browser(handler, view) {
     },
   };
   return {
-    host, links, requests, options, countdown, growth, harvest, select, stationTimers, stationButtons, privacy, social, effectNodes, bounce,
+    host, links, requests, options, countdown, growth, harvest, stationTimers, stationButtons, privacy, social, effectNodes, bounce,
     advance: ms => { monotonic += ms; },
     emit: data => socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) })),
-    async click(command, key = "") {
+    async click(command, key = "", cropId) {
       const event = new Event("click");
       const target = { dataset: { garden: command, key } };
+      if (command === "plant") {
+        const choices = Array.from(host.innerHTML.matchAll(/data-garden="plant" data-key="([^"]+)"\s+data-seed-pick="([^"]+)"[^>]*>/g));
+        const choice = choices.find(([, slot, seed]) => slot === key && (!cropId || seed === cropId));
+        assert.ok(choice && !/\sdisabled\s*>$/.test(choice[0]), "The seed card is enabled for the chosen slot");
+        target.dataset.seedPick = choice[2];
+      }
       Object.defineProperty(event, "target", { value: { closest: () => target } });
       host.dispatchEvent(event);
       await flush();
@@ -115,6 +119,9 @@ test("hook loads styles only for garden games and disposes with the host signal"
     assert.match(ui.host.innerHTML, /Gieo hạt/);
     assert.match(ui.host.innerHTML, /garden-stage.+garden-barn.+garden-kitchen.+garden-growth-empty/s);
     assert.match(ui.host.innerHTML, /data-garden-hud.+data-garden="toggle-sfx".+data-garden-stage.+garden-context/s);
+    assert.match(ui.host.innerHTML, /garden-hud-identity.+data-garden-gold.+data-garden-score.+data-garden-quota.+garden-tools/s);
+    assert.match(ui.host.innerHTML, /garden-seed-tray.+data-seeds="1".+garden-seed-card.+data-seed-pick="radish".+×1/s);
+    assert.doesNotMatch(ui.host.innerHTML, /<select\b/);
     for (const key of ["shop", "inventory", "orders", "friends", "settings"]) {
       assert.match(ui.host.innerHTML, new RegExp(`data-garden="open-drawer" data-key="${key}" aria-haspopup="dialog"`));
     }
@@ -178,6 +185,40 @@ test("plant, water and harvest use the REST payload and countdown follows the mo
       { action: "plant", slotId: 1, cropId: "radish", requestId: "request-1" },
       { action: "water", slotId: 1, jobId: "job", requestId: "request-2" },
       { action: "harvest", slotId: 1, jobId: "job", requestId: "request-3" },
+    ]);
+  } finally {
+    dispose();
+  }
+});
+
+test("one-tap seed cards send the chosen crop and the order badge follows the snapshot", async () => {
+  let version = 0;
+  const seeds = [{ itemId: "seed:radish", quantity: 2 }, { itemId: "seed:carrot", quantity: 3 }];
+  const ui = browser(({ path, payload }) => {
+    if (path === "/api/friends") return reply({ users: [] });
+    if (payload) version++;
+    return reply(state("farm", version, {
+      inventory: seeds,
+      assistance: { dailyLimit: 5, todayPoints: 0 },
+      orders: [
+        { orderId: "a", canFulfill: version < 2 },
+        { orderId: "b", canFulfill: false },
+        { orderId: "c", canFulfill: true, fulfilled: true },
+      ],
+    }));
+  });
+  const dispose = mountGarden(ui.host, "farm", ui.options);
+  try {
+    await flush();
+    assert.match(ui.host.innerHTML, /data-garden-quota>5\/5</);
+    assert.match(ui.host.innerHTML, /data-key="orders"[^>]*>.+garden-order-badge[^>]*>1</s);
+    await ui.click("plant", "1", "carrot");
+    await ui.click("open-drawer", "orders");
+    await ui.click("fulfill-order", "a");
+    assert.doesNotMatch(ui.host.innerHTML, /garden-order-badge/);
+    assert.deepEqual(ui.requests.filter(call => call.method === "POST").map(call => call.payload), [
+      { action: "plant", slotId: 1, cropId: "carrot", requestId: "request-1" },
+      { action: "fulfill-order", orderId: "a", requestId: "request-2" },
     ]);
   } finally {
     dispose();
@@ -382,7 +423,7 @@ test("farm seed shop uses snapshot prices, disables unaffordable seeds and updat
     assertGardenButton(ui, "buy_seed", "corn", true);
     await ui.click("buy_seed", "radish");
     assertGardenButton(ui, "buy_seed", "radish", true);
-    assert.match(ui.host.innerHTML, /Củ cải × 2/);
+    assert.match(ui.host.innerHTML, /data-seed-pick="radish"[^>]*>\s*<span[^>]*><\/span>\s*<span>Củ cải<\/span><b>×2<\/b>/);
     assert.deepEqual(ui.requests.filter(call => call.method === "POST").map(call => call.payload), [
       { action: "buy_seed", cropId: "radish", quantity: 1, requestId: "request-1" },
     ]);
@@ -496,7 +537,7 @@ test("sky seed purchase and tier unlock follow gold and render the unlocked pots
     assertGardenButton(ui, "unlock_tier", "2", true);
     assertGardenButton(ui, "buy_seed", "cloudberry", false);
     await ui.click("buy_seed", "cloudberry");
-    assert.match(ui.host.innerHTML, /Quả mây × 2/);
+    assert.match(ui.host.innerHTML, /data-seed-pick="cloudberry"[^>]*>\s*<span[^>]*><\/span>\s*<span>Quả mây<\/span><b>×2<\/b>/);
     gold = 14;
     ui.emit({ type: "garden-updated", gameId: "sky-garden", revision: ++version });
     await flush();
@@ -569,12 +610,23 @@ test("sky garden displays ordered tiers, pot details and weekly friend scores", 
   }
 });
 
-test("illustrations in the garden stylesheet are same-origin static SVGs", async t => {
+test("illustrated worlds, objects and growth art are served through both static routes", async t => {
   const css = await readFile(new URL("../public/v2-gardens.css", import.meta.url), "utf8");
+  const preview = await readFile(new URL("../public/gardens-preview.css", import.meta.url), "utf8");
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
   assert.match(css, /@keyframes garden-bounce.+@keyframes garden-float.+@keyframes garden-burst/s);
+  assert.match(css, /\[aria-pressed="true"\]::before[^}]+radial-gradient/s);
+  assert.match(css, /\[aria-pressed="true"\]::after[^}]+garden-marker/s);
+  assert.match(css, /@keyframes garden-drift[^}]+transform/s);
+  assert.match(preview, /\.preview-shell\s*\{[^}]+width:\s*100%/);
+  assert.doesNotMatch(preview, /max-width:\s*980px/);
   const assets = new Set(Array.from(css.matchAll(/url\("([^"]+)"\)/g), match => match[1]));
-  const files = await readdir(new URL("../public/gardens-assets/", import.meta.url));
+  const files = [
+    "farm-world.webp", "sky-world.webp", "farm-barn.png", "farm-kitchen.png", "farm-bed.png",
+    "sky-cloud-tier.png", "pot-terracotta.png", "pot-ceramic.png", "pot-silver.png",
+    "crop-radish.png", "crop-carrot.png", "crop-corn.png", "crop-cloudberry.png", "bug-sprite.png",
+    "crop-seed.svg", "crop-sprout.svg", "crop-leaf.svg", "crop-egg.svg", "crop-soup.svg", "stage-clouds.svg",
+  ];
   assert.deepEqual(assets, new Set(files.map(file => "/gardens-assets/" + file)));
   const app = createApp();
   app.server.listen(0, "127.0.0.1");
@@ -586,35 +638,34 @@ test("illustrations in the garden stylesheet are same-origin static SVGs", async
     app.social.close();
   });
   const origin = `http://127.0.0.1:${app.server.address().port}`;
-  for (const asset of assets) {
-    assert.match(asset, /^\/gardens-assets\/[a-z0-9-]+\.svg$/);
-    assert.ok(gardenAssetPath(asset), asset);
-    const [get, head] = await Promise.all([fetch(origin + asset), fetch(origin + asset, { method: "HEAD" })]);
-    for (const response of [get, head]) {
-      assert.equal(response.status, 200, asset);
-      assert.equal(response.headers.get("Content-Type"), "image/svg+xml; charset=utf-8", asset);
-    }
-    assert.match(await get.text(), /^<svg\b[^>]*viewBox=/);
-    assert.equal(await head.text(), "");
-  }
   const localFetch = globalThis.fetch;
   t.mock.method(globalThis, "fetch", request => {
     assert.equal(new URL(request.url).origin, "https://legacy.example");
     assert.equal(request.headers.has("Cookie"), false);
-    return localFetch(origin + new URL(request.url).pathname, { method: request.method });
+    return localFetch(origin + new URL(request.url).pathname, { method: request.method, headers: request.headers });
   });
   const env = { PUBLIC_BASIC_API: "true", LEGACY_ORIGIN: "https://legacy.example" };
-  for (const method of ["GET", "HEAD"]) {
-    const request = new Request("https://garden.example/gardens-assets/sky-cloud.svg", {
-      method, headers: { Cookie: "session=example" },
-    });
-    const response = await gateway.fetch(request, env);
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get("Content-Type"), "image/svg+xml; charset=utf-8");
-    const body = await response.text();
-    if (method === "HEAD") assert.equal(body, "");
-    else assert.match(body, /^<svg\b/);
+  const viaGateway = (asset, method) => gateway.fetch(new Request("https://garden.example" + asset, {
+    method, headers: { Cookie: "session=example" },
+  }), env);
+  const mime = { svg: "image/svg+xml; charset=utf-8", png: "image/png", webp: "image/webp" };
+  for (const asset of assets) {
+    assert.ok(gardenAssetPath(asset), asset);
+    const expected = await readFile(new URL("../public" + asset, import.meta.url));
+    for (const [method, response] of await Promise.all(["GET", "HEAD"].flatMap(method => [
+      localFetch(origin + asset, { method }).then(response => [method, response]),
+      viaGateway(asset, method).then(response => [method, response]),
+    ]))) {
+      assert.equal(response.status, 200, asset);
+      assert.equal(response.headers.get("Content-Type"), mime[asset.split(".").pop()], asset);
+      assert.equal(Number(response.headers.get("Content-Length")), expected.length, asset);
+      const body = Buffer.from(await response.arrayBuffer());
+      if (method === "HEAD") assert.equal(body.length, 0, asset);
+      else assert.deepEqual(body, expected, asset);
+    }
   }
+  assert.equal((await viaGateway("/gardens-assets/missing.png", "GET")).status, 404);
+  assert.equal((await viaGateway("/gardens-assets/sky-world.webp", "POST")).status, 405);
 });
 
 test("social settings, direct and group invites, and completed milestones use their own payloads", async () => {
@@ -647,7 +698,7 @@ test("social settings, direct and group invites, and completed milestones use th
     await ui.click("close-drawer");
     await ui.click("open-drawer", "friends");
     const fields = [...inputs, ...(ui.host.innerHTML.match(/<select\b[^>]*>/g) ?? [])];
-    assert.equal(fields.length, 7);
+    assert.equal(fields.length, 6);
     for (const attribute of ["id", "name"]) {
       const values = fields.map(tag => new RegExp(`\\s${attribute}="([^"]+)"`).exec(tag)?.[1]);
       assert.ok(values.every(Boolean), attribute);
