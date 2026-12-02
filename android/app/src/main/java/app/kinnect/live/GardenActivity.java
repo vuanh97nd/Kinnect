@@ -7,13 +7,20 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.ColorFilter;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -22,6 +29,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -49,9 +57,11 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   private long gold = -1, weeklyScore = -1;
   private int scoreRequest;
   private int selectedId, ink, background;
-  private LinearLayout controls, menu;
-  private TextView title, subtitle, status, goldHud, scoreHud, helpHud, selection;
-  private Button mode, shop, inventory, orders, social, settings;
+  private int lastInsetTop, lastInsetBottom;
+  private LinearLayout tray, controls, menu;
+  private TextView status, goldHud, scoreHud, helpHud, selection, orderCountBadge;
+  private Button mode, closeTray;
+  private View shop, inventory, orders, social, settings;
   private ScrollView viewport;
   private GardenCanvasView board;
   private SharedPreferences displaySettings;
@@ -84,83 +94,147 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     NativeApi.shared.initialize(this, ServerConfig.DEFAULT_ORIGIN);
     ink = dark ? 0xffffead0 : 0xff4a3020;
     background = dark ? 0xff30231f : 0xfff8ead7;
-    getWindow().setStatusBarColor(background);
-    getWindow().setNavigationBarColor(background);
-    getWindow().getDecorView().setSystemUiVisibility(dark ? 0
-        : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    getWindow().setStatusBarColor(0x00000000);
+    getWindow().setNavigationBarColor(0x00000000);
+    if (Build.VERSION.SDK_INT >= 29) {
+      getWindow().setStatusBarContrastEnforced(false);
+      getWindow().setNavigationBarContrastEnforced(false);
+    }
+    getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        | (dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR));
 
     displaySettings = getSharedPreferences("garden-display", MODE_PRIVATE);
-    LinearLayout root = vertical();
-    root.setBackgroundColor(background);
-    LinearLayout page = vertical();
-    page.setPadding(dp(10), 0, dp(10), dp(4));
-    root.addView(page, new LinearLayout.LayoutParams(-1, -1));
-    root.setOnApplyWindowInsetsListener((view, insets) -> {
-      view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-          insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
-      return insets.consumeSystemWindowInsets();
-    });
-    setContentView(root);
-
-    LinearLayout header = new LinearLayout(this);
-    header.setGravity(Gravity.CENTER_VERTICAL);
-    page.addView(header);
-    Button back = compactButton("‹", this::leave);
-    back.setTextSize(22);
-    back.setContentDescription("Quay lại");
-    header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-    LinearLayout identity = vertical();
-    identity.setPadding(dp(6), 0, dp(4), 0);
-    header.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
-    title = text("", 19, true);
-    title.setAccessibilityHeading(true);
-    identity.addView(title);
-    subtitle = text("", 12, false);
-    subtitle.setSingleLine();
-    subtitle.setEllipsize(TextUtils.TruncateAt.END);
-    identity.addView(subtitle);
-    mode = compactButton("Đổi vườn", this::showModes);
-    mode.setPadding(dp(11), 0, dp(11), 0);
-    header.addView(mode, new LinearLayout.LayoutParams(-2, -2));
-
-    LinearLayout hud = new LinearLayout(this);
-    hud.setPadding(dp(4), dp(5), dp(4), dp(5));
-    hud.setBackground(gradient(dark ? 0xff805738 : 0xffc99260,
-        dark ? 0xff4c3023 : 0xff9c623b, dark ? 0xff996c49 : 0xff8c5635, 16));
-    hud.setElevation(dp(3));
-    LinearLayout.LayoutParams hudParams = new LinearLayout.LayoutParams(-1, -2);
-    hudParams.setMargins(dp(2), dp(4), dp(2), dp(4));
-    page.addView(hud, hudParams);
-    goldHud = hudStat(hud);
-    scoreHud = hudStat(hud);
-    helpHud = hudStat(hud);
-    status = text("", 13, false);
-    status.setMaxLines(3);
-    page.addView(status);
-    status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-
+    FrameLayout root = new FrameLayout(this);
     viewport = new ScrollView(this);
     viewport.setFillViewport(true);
-    viewport.setBackground(surface(dark ? 0xff503827 : 0xfffff4de, 16));
-    viewport.setClipToOutline(true);
-    LinearLayout.LayoutParams field = new LinearLayout.LayoutParams(-1, 0, 1);
-    field.topMargin = dp(6);
-    page.addView(viewport, field);
+    viewport.setBackground(null);
+    viewport.setClipToOutline(false);
+    viewport.setVerticalScrollBarEnabled(false);
+    root.addView(viewport, new FrameLayout.LayoutParams(-1, -1));
     board = new GardenCanvasView(this, clock, this);
     board.setReducedMotion(displaySettings.getBoolean("reduceMotion", false));
     viewport.addView(board, new ScrollView.LayoutParams(-1, -2));
+    viewport.addOnLayoutChangeListener((view, left, top, right, bottom,
+        oldLeft, oldTop, oldRight, oldBottom) -> {
+      if (bottom - top != oldBottom - oldTop) board.requestLayout();
+    });
 
-    selection = text("", 13, true);
-    selection.setPadding(dp(9), dp(6), dp(9), 0);
-    selection.setSingleLine();
-    selection.setEllipsize(TextUtils.TruncateAt.END);
-    LinearLayout tray = vertical();
-    tray.setBackground(gradient(dark ? 0xff54392a : 0xfffff4de,
-        dark ? 0xff3e2a21 : 0xffefd3ad, dark ? 0xff825a3e : 0xffcfac80, 14));
+    LinearLayout topHud = createTopHud();
+    root.addView(topHud, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
+    LinearLayout bottomOverlay = createBottomOverlay();
+    root.addView(bottomOverlay, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+
+    root.setOnApplyWindowInsetsListener((view, insets) -> {
+      lastInsetTop = insets.getSystemWindowInsetTop();
+      lastInsetBottom = insets.getSystemWindowInsetBottom();
+      int left = insets.getSystemWindowInsetLeft() + dp(10);
+      int right = insets.getSystemWindowInsetRight() + dp(10);
+      topHud.setPadding(left, lastInsetTop + dp(6), right, 0);
+      bottomOverlay.setPadding(left, 0, right, lastInsetBottom + dp(8));
+      updateBoardInsets(bottomOverlay);
+      return insets.consumeSystemWindowInsets();
+    });
+    bottomOverlay.addOnLayoutChangeListener((view, left, top, right, bottom,
+        oldLeft, oldTop, oldRight, oldBottom) -> {
+      if (view.getHeight() > 0) updateBoardInsets(view);
+    });
+    setContentView(root);
+
+    String initial = saved == null ? getIntent().getStringExtra(EXTRA_GAME_ID)
+        : saved.getString(EXTRA_GAME_ID);
+    String visit = saved == null ? getIntent().getStringExtra(EXTRA_VISIT) : saved.getString(EXTRA_VISIT);
+    if (GardenModels.supports(initial)) open(initial, visit, saved == null ? null : saved.getString(EXTRA_FRIEND_NAME));
+    else render();
+  }
+
+  private void updateBoardInsets(View bottomOverlay) {
+    board.setContentInsets(lastInsetTop + dp(64),
+        Math.max(lastInsetBottom + dp(188), bottomOverlay.getHeight() + dp(12)));
+  }
+
+  private LinearLayout createTopHud() {
+    LinearLayout topHud = vertical();
+    LinearLayout header = new LinearLayout(this);
+    header.setGravity(Gravity.CENTER_VERTICAL);
+    topHud.addView(header, new LinearLayout.LayoutParams(-1, -2));
+    Button back = roundHudButton("‹", "Quay lại", 24, 42, this::leave);
+    header.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+    LinearLayout hud = new LinearLayout(this);
+    hud.setGravity(Gravity.CENTER_VERTICAL);
+    hud.setPadding(dp(8), dp(5), dp(8), dp(5));
+    hud.setBackground(gradient(dark ? 0xe84c3023 : 0xf2fff4de,
+        dark ? 0xe84c3023 : 0xe8eed1a2, 0xff9c623b, 18));
+    LinearLayout.LayoutParams hudParams = new LinearLayout.LayoutParams(0, -2, 1);
+    hudParams.setMargins(dp(6), 0, dp(6), 0);
+    header.addView(hud, hudParams);
+    View coin = new View(this);
+    GradientDrawable coinFace = surface(0xffffd24a, 0);
+    coinFace.setShape(GradientDrawable.OVAL);
+    coinFace.setStroke(dp(1), 0xffb87a14);
+    coin.setBackground(coinFace);
+    hud.addView(coin, new LinearLayout.LayoutParams(dp(9), dp(9)));
+    goldHud = hudStat(hud, 3, "Vàng", true);
+    scoreHud = hudStat(hud, 6, "Điểm tuần", true);
+    helpHud = hudStat(hud, 6, "Lượt giúp", false);
+
+    mode = button("Nông Trại ⇄ Vườn Mây", () -> {
+      if (busy || pending != null) return;
+      if (gameId == null) showModes();
+      else open(isSky() ? GardenModels.FARM : GardenModels.SKY);
+    });
+    mode.setSingleLine(true);
+    mode.setTypeface(Typeface.DEFAULT_BOLD);
+    mode.setTextSize(11);
+    mode.setMinWidth(0);
+    mode.setMinimumWidth(0);
+    mode.setMinHeight(dp(42));
+    mode.setMinimumHeight(dp(42));
+    mode.setBackground(hudRipple(woodFace(18)));
+    mode.setPadding(dp(9), 0, dp(9), 0);
+    header.addView(mode, new LinearLayout.LayoutParams(-2, -2));
+
+    status = text("", 13, false);
+    GradientDrawable banner = surface(0xd92c1d13, 14);
+    banner.setStroke(dp(1), 0x66ffd89a);
+    status.setBackground(banner);
+    status.setTextColor(0xfffff4de);
+    status.setPadding(dp(12), dp(6), dp(12), dp(6));
+    status.setMaxLines(3);
+    status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    status.setOnClickListener(view -> {
+      if (canRetryLoad()) refresh();
+    });
+    LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
+    statusParams.topMargin = dp(6);
+    topHud.addView(status, statusParams);
+    return topHud;
+  }
+
+  private LinearLayout createBottomOverlay() {
+    LinearLayout bottomOverlay = vertical();
+    bottomOverlay.setClipChildren(false);
+    bottomOverlay.setClipToPadding(false);
+    tray = vertical();
+    tray.setBackground(gradient(dark ? 0xf24a3020 : 0xf5fff4de,
+        dark ? 0xf03a2519 : 0xeeefd3ad, 0xffb98558, 16));
+    tray.setElevation(dp(6));
     LinearLayout.LayoutParams trayParams = new LinearLayout.LayoutParams(-1, -2);
-    trayParams.topMargin = dp(6);
-    page.addView(tray, trayParams);
-    tray.addView(selection);
+    trayParams.bottomMargin = dp(8);
+    bottomOverlay.addView(tray, trayParams);
+
+    LinearLayout trayHeader = new LinearLayout(this);
+    trayHeader.setGravity(Gravity.CENTER_VERTICAL);
+    tray.addView(trayHeader, new LinearLayout.LayoutParams(-1, -2));
+    selection = text("", 13, true);
+    selection.setPadding(dp(10), dp(6), 0, dp(2));
+    selection.setSingleLine(true);
+    selection.setEllipsize(TextUtils.TruncateAt.END);
+    trayHeader.addView(selection, new LinearLayout.LayoutParams(0, -2, 1));
+    closeTray = roundHudButton("✕", "Đóng bảng chọn", 15, 36, this::onClearSelection);
+    trayHeader.addView(closeTray, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
     HorizontalScrollView actions = new HorizontalScrollView(this);
     actions.setFillViewport(true);
     actions.setMinimumHeight(dp(55));
@@ -171,18 +245,16 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     actions.addView(controls, new HorizontalScrollView.LayoutParams(-2, -2));
 
     menu = new LinearLayout(this);
-    page.addView(menu, new LinearLayout.LayoutParams(-1, -2));
-    shop = menuButton("Cửa hàng", this::showShop);
-    inventory = menuButton("Kho đồ", this::showInventory);
-    orders = menuButton("Đơn NPC", this::showOrders);
-    social = menuButton("Bạn bè & BXH", this::showSocial);
-    settings = menuButton("Cài đặt", this::showSettings);
-
-    String initial = saved == null ? getIntent().getStringExtra(EXTRA_GAME_ID)
-        : saved.getString(EXTRA_GAME_ID);
-    String visit = saved == null ? getIntent().getStringExtra(EXTRA_VISIT) : saved.getString(EXTRA_VISIT);
-    if (GardenModels.supports(initial)) open(initial, visit, saved == null ? null : saved.getString(EXTRA_FRIEND_NAME));
-    else render();
+    menu.setBackground(woodFace(20));
+    menu.setElevation(dp(6));
+    menu.setPadding(dp(6), dp(5), dp(6), dp(5));
+    bottomOverlay.addView(menu, new LinearLayout.LayoutParams(-1, -2));
+    shop = dockButton(DockIconDrawable.SHOP, "Cửa hàng", this::showShop);
+    inventory = dockButton(DockIconDrawable.INVENTORY, "Kho", this::showInventory);
+    orders = dockButton(DockIconDrawable.ORDERS, "Đơn NPC", this::showOrders);
+    social = dockButton(DockIconDrawable.SOCIAL, "Bạn bè", this::showSocial);
+    settings = dockButton(DockIconDrawable.SETTINGS, "Cài đặt", this::showSettings);
+    return bottomOverlay;
   }
 
   @Override protected void onNewIntent(Intent intent) {
@@ -313,32 +385,58 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   }
 
   private void render() {
-    boolean sky = isSky();
-    int accent = sky ? (dark ? 0xffd3c3ff : 0xff544487) : (dark ? 0xffb5e5c4 : 0xff32644a);
-    title.setText(gameId == null ? "Trò chơi" : GardenModels.title(gameId));
-    title.setTextColor(accent);
     mode.setEnabled(!busy && pending == null);
-    subtitle.setText(gameId == null ? "Chọn khu vườn"
-        : friendId == null ? "Vườn của bạn" : "Vườn của " + friendName);
-    status.setText(message);
-    status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
+    mode.setAlpha(mode.isEnabled() ? 1f : 0.45f);
+    String notice = message.isEmpty() && friendId != null
+        ? "Đang ghé vườn của " + friendName : message;
+    status.setText(notice);
+    status.setVisibility(notice.isEmpty() ? View.GONE : View.VISIBLE);
+    status.setClickable(canRetryLoad());
+    status.setFocusable(status.isClickable());
     board.setEnabled(snapshot != null && !busy && pending == null);
     board.show(snapshot, selectedId);
     updateHud();
     boolean own = snapshot != null && friendId == null && !busy && pending == null;
-    shop.setEnabled(own);
-    inventory.setEnabled(own);
-    orders.setEnabled(own);
-    social.setEnabled(own);
-    settings.setEnabled(!busy && pending == null);
+    setDockEnabled(shop, own);
+    setDockEnabled(inventory, own);
+    setDockEnabled(orders, own);
+    setDockEnabled(social, own);
+    setDockEnabled(settings, !busy && pending == null);
     renderSelection();
   }
 
+  private boolean canRetryLoad() {
+    return snapshot == null && gameId != null && !busy && pending == null;
+  }
+
   private void updateHud() {
-    goldHud.setText("Vàng\n" + (gold < 0 ? "—" : Long.toString(gold)));
-    scoreHud.setText("Điểm tuần\n" + (weeklyScore < 0 ? "—" : Long.toString(weeklyScore)));
-    helpHud.setText("Lượt giúp\n" + (assistance == null ? "—"
-        : assistance.remaining() + "/" + assistance.dailyCap));
+    setHudStat(goldHud, "Vàng", gold < 0 ? "—" : Long.toString(gold));
+    setHudStat(scoreHud, "Điểm tuần", weeklyScore < 0 ? "★ —" : "★ " + weeklyScore);
+    setHudStat(helpHud, "Lượt giúp", assistance == null ? "—"
+        : assistance.remaining() + "/" + assistance.dailyCap);
+    int count = deliverableOrderCount(snapshot, friendId);
+    orderCountBadge.setVisibility(count > 0 ? View.VISIBLE : View.GONE);
+    if (count > 0) orderCountBadge.setText(Integer.toString(count));
+    orders.setContentDescription(count > 0 ? "Đơn NPC, " + count + " đơn có thể giao" : "Đơn NPC");
+  }
+
+  private static void setHudStat(TextView stat, String name, String value) {
+    stat.setText(value);
+    stat.setContentDescription(name + ": " + value);
+  }
+
+  static int deliverableOrderCount(GardenModels.Snapshot snapshot, String friendId) {
+    if (snapshot == null || friendId != null) return 0;
+    int count = 0;
+    for (GardenModels.Order order : snapshot.orders) {
+      if (order.canFulfill && !order.fulfilled) count++;
+    }
+    return count;
+  }
+
+  static boolean shouldShowTray(String gameId, GardenApiClient.Command pending, int selectedId,
+      GardenModels.Slot selectedSlot) {
+    return gameId == null || pending != null || (selectedId > 0 && selectedSlot != null);
   }
 
   private void requestWeeklyScore() {
@@ -371,6 +469,11 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     clearDeadline();
     controls.removeAllViews();
     ((HorizontalScrollView) controls.getParent()).scrollTo(0, 0);
+    GardenModels.Slot slot = selectedSlot();
+    boolean show = shouldShowTray(gameId, pending, selectedId, slot);
+    tray.setVisibility(show ? View.VISIBLE : View.GONE);
+    closeTray.setVisibility(show && gameId != null && pending == null ? View.VISIBLE : View.GONE);
+    if (!show) return;
     if (gameId == null) {
       selection.setText("Chọn khu vườn");
       contextButton(GardenModels.title(GardenModels.FARM), true, () -> open(GardenModels.FARM));
@@ -386,21 +489,12 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
       });
       return;
     }
-    GardenModels.Slot slot = selectedSlot();
-    if (slot == null) {
-      selection.setText(isSky() ? "Chạm để chọn chậu" : "Chạm để chọn ô");
-      if (snapshot != null && !snapshot.boardSlots.isEmpty()) {
-        contextButton(isSky() ? "Danh sách chậu" : "Danh sách ô", !busy, this::onChooseSlot);
-      }
-      if (friendId != null) contextButton("Về vườn của bạn", !busy, () -> open(gameId));
-      if (snapshot == null && gameId != null) contextButton("Tải lại", !busy, this::refresh);
-      return;
-    }
     selectionLabel = (isSky() ? "Tầng " + slot.tier + " · " : "")
         + slot.label(isSky()) + " · " + slot.displayName();
     selection.setText(selectionLabel);
     if (slot.isCrop()) cropControls(slot);
     else stationControls(slot);
+    if (friendId != null) contextButton("Về vườn", !busy, () -> open(gameId));
     if (slot.job != null) {
       readyAtMs = slot.job.readyAtMs;
       readyLabel = slot.isCrop() ? "Đã chín" : "Đã xong";
@@ -455,6 +549,13 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     if (busy || pending != null || snapshot == null || !snapshot.boardSlots.contains(slot)) return;
     selectedId = slot.id;
     board.select(selectedId);
+    renderSelection();
+  }
+
+  @Override public void onClearSelection() {
+    if (selectedId == 0) return;
+    selectedId = 0;
+    board.select(0);
     renderSelection();
   }
 
@@ -553,11 +654,14 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     if (job != null || slot.pot != null) {
       contextButton("Chi tiết", !busy, () -> showSlotDetails(slot));
     }
-    if (!own) contextButton("Về vườn", !busy, () -> open(gameId));
   }
 
   private void stationControls(GardenModels.Slot slot) {
     boolean animal = "animal".equals(slot.kind);
+    if (friendId != null) {
+      contextButton("Chi tiết", !busy, () -> showSlotDetails(slot));
+      return;
+    }
     if (slot.job == null) {
       contextButton(animal ? "Cho ăn" : "Chế biến", !busy && snapshot.hasInputs(slot.inputs),
           () -> send(command(animal ? "feed_animal" : "start_craft", slot)));
@@ -979,26 +1083,190 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     return button;
   }
 
-  private TextView hudStat(LinearLayout row) {
-    TextView stat = text("", 13, true);
-    stat.setGravity(Gravity.CENTER);
-    stat.setPadding(dp(3), dp(4), dp(3), dp(4));
-    stat.setBackground(gradient(dark ? 0xff67482f : 0xfffff3d7,
-        dark ? 0xff503624 : 0xfff1d5a6, dark ? 0xff9f7652 : 0xffb28356, 12));
-    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
-    params.setMargins(dp(2), 0, dp(2), 0);
+  private TextView hudStat(LinearLayout row, int gap, String name, boolean flex) {
+    TextView stat = text("", 11, true);
+    stat.setSingleLine(true);
+    stat.setEllipsize(TextUtils.TruncateAt.END);
+    stat.setContentDescription(name);
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(flex ? 0 : -2, -2, flex ? 1 : 0);
+    params.setMarginStart(dp(gap));
     row.addView(stat, params);
     return stat;
   }
 
-  private Button menuButton(String label, Runnable handler) {
-    Button button = compactButton(label, handler);
-    button.setTextSize(12);
-    button.setMaxLines(2);
-    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
-    params.setMargins(dp(2), dp(4), dp(2), 0);
-    menu.addView(button, params);
+  private GradientDrawable woodFace(int radius) {
+    return gradient(dark ? 0xf2755035 : 0xf5fff3d4,
+        dark ? 0xf04b3020 : 0xf0e9be8b, 0xffb98558, radius);
+  }
+
+  private Drawable hudRipple(Drawable face) {
+    return new RippleDrawable(ColorStateList.valueOf(dark ? 0x55fff4de : 0x337d4828), face, null);
+  }
+
+  private Button roundHudButton(String label, String description, int size, int diameter,
+      Runnable handler) {
+    Button button = button(label, handler);
+    button.setContentDescription(description);
+    button.setTypeface(Typeface.DEFAULT_BOLD);
+    button.setTextSize(size);
+    GradientDrawable face = woodFace(0);
+    face.setShape(GradientDrawable.OVAL);
+    button.setBackground(new InsetDrawable(hudRipple(face), dp((44 - diameter) / 2f)));
+    button.setPadding(0, 0, 0, 0);
     return button;
+  }
+
+  private View dockButton(int kind, String label, Runnable handler) {
+    LinearLayout button = vertical();
+    button.setGravity(Gravity.CENTER);
+    button.setMinimumHeight(dp(48));
+    button.setBackground(new RippleDrawable(
+        ColorStateList.valueOf(dark ? 0x55fff4de : 0x337d4828), null, surface(0xffffffff, 12)));
+    button.setContentDescription(label);
+    button.setOnClickListener(view -> handler.run());
+    button.setFocusable(true);
+
+    FrameLayout emblem = new FrameLayout(this);
+    emblem.setClipChildren(false);
+    button.addView(emblem, new LinearLayout.LayoutParams(dp(44), dp(29)));
+    View glyph = new View(this);
+    glyph.setBackground(new DockIconDrawable(kind, ink, dark ? 0xffffce81 : 0xffa1582b));
+    emblem.addView(glyph, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+    if (kind == DockIconDrawable.ORDERS) {
+      orderCountBadge = text("", 10, true);
+      orderCountBadge.setTextColor(0xffffffff);
+      orderCountBadge.setGravity(Gravity.CENTER);
+      orderCountBadge.setSingleLine(true);
+      orderCountBadge.setIncludeFontPadding(false);
+      orderCountBadge.setMinWidth(dp(16));
+      orderCountBadge.setMinHeight(dp(16));
+      orderCountBadge.setPadding(dp(3), 0, dp(3), 0);
+      orderCountBadge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+      GradientDrawable badgeFace = surface(0xffc62828, 12);
+      badgeFace.setStroke(dp(1), 0xfffff4de);
+      orderCountBadge.setBackground(badgeFace);
+      emblem.addView(orderCountBadge, new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.END));
+    }
+
+    TextView caption = text(label, 11, true);
+    caption.setSingleLine(true);
+    caption.setEllipsize(TextUtils.TruncateAt.END);
+    caption.setGravity(Gravity.CENTER);
+    caption.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    button.addView(caption, new LinearLayout.LayoutParams(-1, -2));
+    menu.addView(button, new LinearLayout.LayoutParams(0, -1, 1));
+    return button;
+  }
+
+  private static void setDockEnabled(View button, boolean enabled) {
+    button.setEnabled(enabled);
+    button.setAlpha(enabled ? 1f : 0.45f);
+  }
+
+  private static final class DockIconDrawable extends Drawable {
+    static final int SHOP = 0, INVENTORY = 1, ORDERS = 2, SOCIAL = 3, SETTINGS = 4;
+    private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path shape = new Path();
+    private final int kind, ink, accent;
+    private int alpha = 255;
+
+    DockIconDrawable(int kind, int ink, int accent) {
+      this.kind = kind;
+      this.ink = ink;
+      this.accent = accent;
+      stroke.setStyle(Paint.Style.STROKE);
+      stroke.setStrokeWidth(1.9f);
+      stroke.setStrokeCap(Paint.Cap.ROUND);
+      stroke.setStrokeJoin(Paint.Join.ROUND);
+    }
+
+    @Override public void draw(Canvas canvas) {
+      int checkpoint = canvas.save();
+      canvas.translate(getBounds().left, getBounds().top);
+      canvas.scale(getBounds().width() / 26f, getBounds().height() / 26f);
+      setColor(ink);
+      switch (kind) {
+        case SHOP:
+          canvas.drawRoundRect(4, 10, 22, 23, 2, 2, stroke);
+          canvas.drawRoundRect(11, 15, 16, 23, 1, 1, stroke);
+          setColor(accent);
+          shape.rewind();
+          shape.moveTo(3, 10);
+          shape.lineTo(6, 4);
+          shape.lineTo(20, 4);
+          shape.lineTo(23, 10);
+          shape.quadTo(21, 14, 18, 11);
+          shape.quadTo(15.5f, 14, 13, 11);
+          shape.quadTo(10.5f, 14, 8, 11);
+          shape.quadTo(5, 14, 3, 10);
+          canvas.drawPath(shape, stroke);
+          break;
+        case INVENTORY:
+          canvas.drawRoundRect(3, 6, 23, 22, 3, 3, stroke);
+          canvas.drawLine(3, 12, 23, 12, stroke);
+          setColor(accent);
+          canvas.drawRoundRect(11, 10, 15, 16, 1, 1, stroke);
+          break;
+        case ORDERS:
+          canvas.drawRoundRect(5, 5, 21, 23, 2, 2, stroke);
+          canvas.drawRoundRect(9, 3, 17, 8, 1, 1, stroke);
+          canvas.drawLine(9, 12, 17, 12, stroke);
+          setColor(accent);
+          canvas.drawLine(9, 17, 12, 19, stroke);
+          canvas.drawLine(12, 19, 17, 15, stroke);
+          break;
+        case SOCIAL:
+          canvas.drawCircle(10, 8, 3.4f, stroke);
+          shape.rewind();
+          shape.moveTo(3, 21);
+          shape.cubicTo(3, 13, 17, 13, 17, 21);
+          canvas.drawPath(shape, stroke);
+          setColor(accent);
+          canvas.drawCircle(19, 10, 2.6f, stroke);
+          shape.rewind();
+          shape.moveTo(18, 16);
+          shape.quadTo(24, 16, 24, 21);
+          canvas.drawPath(shape, stroke);
+          break;
+        case SETTINGS:
+          shape.rewind();
+          for (int i = 0; i < 32; i++) {
+            double angle = (i - 1.5) * Math.PI / 16;
+            float radius = i % 4 < 2 ? 10.5f : 8.4f;
+            float x = 13 + (float) Math.cos(angle) * radius;
+            float y = 13 + (float) Math.sin(angle) * radius;
+            if (i == 0) shape.moveTo(x, y);
+            else shape.lineTo(x, y);
+          }
+          shape.close();
+          canvas.drawPath(shape, stroke);
+          setColor(accent);
+          canvas.drawCircle(13, 13, 3.4f, stroke);
+          break;
+        default:
+          break;
+      }
+      canvas.restoreToCount(checkpoint);
+    }
+
+    private void setColor(int color) {
+      stroke.setColor(color);
+      stroke.setAlpha(alpha);
+    }
+
+    @Override public void setAlpha(int alpha) {
+      this.alpha = alpha;
+      invalidateSelf();
+    }
+
+    @Override public void setColorFilter(ColorFilter filter) {
+      stroke.setColorFilter(filter);
+      invalidateSelf();
+    }
+
+    @Override public int getOpacity() {
+      return PixelFormat.TRANSLUCENT;
+    }
   }
 
   private Button contextButton(String label, boolean enabled, Runnable handler) {

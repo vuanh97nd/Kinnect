@@ -281,6 +281,45 @@ public class GardenModelsTest {
     }
   }
 
+  @Test public void farmBoardStartsBelowTheHorizon() {
+    float top = GardenCanvasView.farmBoardTop(2400f, 2.625f);
+    assertTrue(top >= .38f * 2400f && top <= .42f * 2400f);
+  }
+
+  @Test public void skyBoardStartsNearTheTopQuarter() {
+    float top = GardenCanvasView.skyBoardTop(2400f, 2.625f);
+    assertTrue(top >= .24f * 2400f && top <= .28f * 2400f);
+  }
+
+  @Test public void skyCloudSpansNinetyTwoPercentOfTheBoard() {
+    assertEquals(1080f * .92f, GardenCanvasView.skyCloudWidth(1080f), .001f);
+  }
+
+  @Test public void orderBadgeCountsOnlyDeliverableOrdersInOwnGarden() throws Exception {
+    GardenModels.Snapshot farm = snapshot("{\"gameId\":\"farm\",\"revision\":1,\"serverNowMs\":1000,"
+        + "\"slots\":[],\"orders\":["
+        + "{\"orderId\":\"ready\",\"canFulfill\":true,\"fulfilled\":false},"
+        + "{\"orderId\":\"also-ready\",\"canFulfill\":true},"
+        + "{\"orderId\":\"done\",\"canFulfill\":true,\"fulfilled\":true},"
+        + "{\"orderId\":\"missing-items\",\"canFulfill\":false}]}");
+    assertEquals(2, GardenActivity.deliverableOrderCount(farm, null));
+    assertEquals(0, GardenActivity.deliverableOrderCount(farm, "pal"));
+    assertEquals(0, GardenActivity.deliverableOrderCount(null, null));
+  }
+
+  @Test public void trayFollowsModePendingAndSelection() throws Exception {
+    GardenModels.Snapshot farm = snapshot("{\"gameId\":\"farm\",\"revision\":1,\"serverNowMs\":1000,"
+        + "\"slots\":[{\"slotId\":1}]}");
+    GardenModels.Slot slot = farm.boardSlots.get(0);
+    GardenApiClient.Command pending = GardenApiClient.Command.privacy(false, true, null);
+    assertTrue(GardenActivity.shouldShowTray(null, null, 0, null));
+    assertTrue(GardenActivity.shouldShowTray(GardenModels.FARM, pending, 0, null));
+    assertTrue(GardenActivity.shouldShowTray(GardenModels.FARM, null, slot.id, slot));
+    assertFalse(GardenActivity.shouldShowTray(GardenModels.FARM, null, slot.id, null));
+    assertFalse(GardenActivity.shouldShowTray(GardenModels.FARM, null, 0, slot));
+    assertFalse(GardenActivity.shouldShowTray(GardenModels.SKY, null, 0, null));
+  }
+
   private static GardenModels.Snapshot snapshot(String json) throws Exception {
     return new GardenModels.Snapshot(new JSONObject(json));
   }
