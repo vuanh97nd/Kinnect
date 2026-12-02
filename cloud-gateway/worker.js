@@ -1,6 +1,6 @@
 import {allocate,renew,CLOUD_CAP} from './allocation.js';
 import {previewRoute} from './preview-router.js';
-import {publicRoute} from './public-router.js';
+import {gardenAssetPath,publicRoute} from './public-router.js';
 const json=(value,status=200)=>Response.json(value,{status,headers:{'Cache-Control':'no-store'}});
 async function authorized(request,secret){
  if(!secret||secret.length<32)return false;
@@ -10,8 +10,16 @@ async function authorized(request,secret){
 }
 export default {
  async fetch(request,env){
-  const path=new URL(request.url).pathname;
-  if((path.startsWith('/api/')||request.headers.get('Upgrade')?.toLowerCase()==='websocket')&&env.PUBLIC_BASIC_API==='true')return publicRoute(request,env);
+  const url=new URL(request.url),path=url.pathname;
+  const gardenLink=/^\/games\/(farm|sky-garden)$/.exec(path);
+  if(gardenLink&&request.method==='GET'&&env.PUBLIC_BASIC_API==='true'){
+   const visits=url.searchParams.getAll('visit');
+   const endpoint=visits.length===0?'me':visits.length===1&&/^[A-Za-z0-9_-]{1,96}$/.test(visits[0])?'friends/'+visits[0]:'invalid';
+   url.pathname='/api/games/gardens/'+gardenLink[1]+'/'+endpoint;
+   url.search='';
+   return publicRoute(new Request(url,request),env);
+  }
+  if((path.startsWith('/api/')||gardenAssetPath(path)||request.headers.get('Upgrade')?.toLowerCase()==='websocket')&&env.PUBLIC_BASIC_API==='true')return publicRoute(request,env);
   if(path.startsWith('/preview/'))return previewRoute(request,env);
   if(path==='/health'&&request.method==='GET')return json({ok:true,service:'kinnect-allocation',policy:'shared-cloud-core',cloudCap:CLOUD_CAP,productionRouting:env.PUBLIC_BASIC_API==='true'});
   if(!await authorized(request,env.GATEWAY_INTERNAL_SECRET))return json({error:'Unauthorized'},401);

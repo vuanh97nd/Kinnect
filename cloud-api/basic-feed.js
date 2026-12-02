@@ -214,7 +214,7 @@ export async function syncFeed(request, client, json) {
             await client.query('INSERT INTO kinnect_core.feed_snapshot(id,author_id,body,visibility,hidden,created,data) SELECT * FROM UNNEST($1::text[],$2::text[],$3::text[],$4::text[],$5::integer[],$6::bigint[],$7::jsonb[]) ON CONFLICT(id) DO UPDATE SET body=excluded.body,visibility=excluded.visibility,hidden=excluded.hidden,data=excluded.data', [rows.map(p => p.id), rows.map(p => p.user_id), rows.map(p => p.body), rows.map(p => p.visibility), rows.map(p => p.hidden ? 1 : 0), rows.map(p => p.created), rows.map(p => JSON.stringify(p))]);
         }
         if (fullSync && rows.length) {
-            await client.query('UPDATE kinnect_core.feed_snapshot SET hidden=1 WHERE NOT(id=ANY($1::text[]))', [rows.map(p => p.id)]);
+            await client.query("UPDATE kinnect_core.feed_snapshot SET hidden=1 WHERE NOT(id=ANY($1::text[])) AND NOT (data ? 'gardenMilestone')", [rows.map(p => p.id)]);
         }
         if (videos.length) {
             await client.query('INSERT INTO kinnect_core.video_snapshot(id,author_id,hidden,created,data) SELECT * FROM UNNEST($1::text[],$2::text[],$3::integer[],$4::bigint[],$5::jsonb[]) ON CONFLICT(id) DO UPDATE SET hidden=excluded.hidden,data=excluded.data', [videos.map(v => v.id), videos.map(v => v.user_id), videos.map(v => v.hidden ? 1 : 0), videos.map(v => v.created), videos.map(v => JSON.stringify(v))]);

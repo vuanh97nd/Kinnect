@@ -127,3 +127,13 @@ Nâng cấp SQLite/Postgres giữ nguyên revision đã lưu và tạo nhắc ch
 | `KINNECT_GAME_SKY_GARDEN_ENABLED=1` | Khu Vườn Trên Mây |
 
 Mọi giá trị khác, kể cả khi thiếu biến, đều tắt. API trả 404 `GARDEN_DISABLED` cho người dùng đã xác thực. Client dùng cờ tương ứng khi bổ sung mục vào tab Trò chơi. Adapter Postgres nhận `pg.Client` đã kết nối hoặc client lấy riêng từ pool, tương thích Workers/Hyperdrive. Node phục vụ REST qua SQLite và phục vụ các tệp tĩnh `/v2-games.js`, `/v2-gardens.js`, `/v2-gardens.css` khi có trên đĩa.
+
+## Phase 3 · Cloudflare Workers và Postgres
+
+Baseline hợp nhất `4d982431`. Khi `PUBLIC_BASIC_API=true`, Gateway chuyển toàn bộ tiền tố `/api/games/gardens/` qua service binding `CLOUD_API`. Link `/games/:gameId?visit=:userId` dùng cùng route và quyền truy cập của vườn bạn bè. Gateway gửi `GET` và `HEAD` cho ba tệp tĩnh vườn đến `LEGACY_ORIGIN` qua HTTPS, bỏ cookie và thông tin xác thực của người dùng.
+
+Cloud API xác thực cookie `kinnect_session` qua `kinnect_core.sessions` và kiểm tra cờ phát hành cho từng game. Workers dùng chung engine với Node và lưu trạng thái trong `kinnect_gardens`. Lượt đọc phiên và giao dịch vườn chạy trực tiếp trên kết nối Postgres trong giao dịch. HTTP trả `Cache-Control: no-store`. Trước khi bật cờ, áp dụng `cloud-postgres/0007_gardens.sql` và dùng cấu hình Hyperdrive đã [tắt cache truy vấn](https://developers.cloudflare.com/hyperdrive/concepts/query-caching/#disable-caching) cho dữ liệu cần đọc nhất quán. Có thể gắn cấu hình riêng cho vườn qua `GARDENS_HYPERDRIVE` hoặc tắt cache ở cấu hình `HYPERDRIVE` hiện có. Nếu Chat dùng Postgres, tắt cache ở cấu hình `CHAT_HYPERDRIVE` để kiểm tra thành viên và quyền Chat theo dữ liệu hiện tại.
+
+Lời mời Cloud ghi qua luồng Chat hiện có. Bài chia sẻ thành tích ghi vào Feed cộng đồng trên Postgres và được giữ lại khi đồng bộ toàn bộ Feed từ PC. Giao dịch vườn trên Cloud ghi các sự kiện vào outbox. Luồng WebSocket và lịch gửi push vườn mô tả ở trên thuộc backend Node.
+
+Bộ test Phase 3 chạy HTTP Node với SQLite và gọi Gateway cùng Cloud API Worker với Postgres mô phỏng, thực thi SQL trên cơ sở dữ liệu riêng có giao dịch. Bộ test so sánh JSON phản hồi và dữ liệu đã ghi, đồng thời kiểm tra câu lệnh khóa, rollback và retry đồng thời. Kết quả này xác nhận parity trong môi trường test cục bộ.

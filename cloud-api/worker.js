@@ -1,5 +1,8 @@
 import pg from 'pg';
 import {createPostgresIdentity} from '../lib/postgres-identity.js';
+import {gardenApiPath} from '../lib/shared-api-paths.js';
+import {postgresGardenTransaction} from '../lib/games/gardens/postgres.js';
+import {gardensRoute} from './gardens-routes.js';
 import {createPostgresWallet} from '../lib/postgres-wallet.js';
 import {DEFAULT_ECONOMY} from '../lib/economy.js';
 import {cloudChatRoute} from './chat-routes.js';
@@ -54,13 +57,36 @@ export default {async fetch(request,env,ctx){
     return json({ok: true});
   }
  }
- if(!['/','/api/cloud/ws','/api/register','/api/login','/api/me','/api/me/location','/api/me/avatar','/api/me/cover','/api/wallet','/api/logout','/api/cloud/events','/api/call-config','/api/economy','/api/live','/api/live/rooms','/api/live/gifts','/api/conversations','/api/notifications','/api/friends','/api/friend-requests','/api/friend-suggestions','/api/discover','/api/blocks','/api/bookmarks','/api/posts','/api/shorts','/api/devices/push','/api/push/decline','/api/reports','/internal/feed-sync'].includes(path)&&!path.startsWith('/api/oauth/')&&!/^\/api\/users\/[^/]+(?:\/(block|avatar|cover|stats|followers|following|follow|friend-request|friend-request\/respond|friendship))?$/.test(path)&&!path.startsWith('/api/cloud/conversations/')&&!path.startsWith('/api/store')&&!path.startsWith('/api/groups')&&!/^\/api\/users\/[^/]+\/messages$/.test(path)&&!/^\/api\/chat-messages\//.test(path)&&!/^\/api\/chat-preferences\//.test(path)&&!/^\/api\/(?:posts|shorts)\/[^/]+$/.test(path)&&!/^\/api\/posts\/[^/]+\/(?:like|reactions|comments(?:\/[^/]+(?:\/reaction)?)?|bookmark|share)$/.test(path)&&!/^\/api\/shorts\/[^/]+\/(?:like|comments(?:\/[^/]+(?:\/reaction)?)?)$/.test(path)&&!/^\/api\/chat-attachments\/[^/]+$/.test(path)&&!/^\/api\/posts\/[^/]+\/media$/.test(path)&&!/^\/api\/shorts\/[^/]+\/video$/.test(path))return json({error:'Cloud route not ready'},503);
+ const isGarden=gardenApiPath(path);
+ if(!isGarden&&!['/','/api/cloud/ws','/api/register','/api/login','/api/me','/api/me/location','/api/me/avatar','/api/me/cover','/api/wallet','/api/logout','/api/cloud/events','/api/call-config','/api/economy','/api/live','/api/live/rooms','/api/live/gifts','/api/conversations','/api/notifications','/api/friends','/api/friend-requests','/api/friend-suggestions','/api/discover','/api/blocks','/api/bookmarks','/api/posts','/api/shorts','/api/devices/push','/api/push/decline','/api/reports','/internal/feed-sync'].includes(path)&&!path.startsWith('/api/oauth/')&&!/^\/api\/users\/[^/]+(?:\/(block|avatar|cover|stats|followers|following|follow|friend-request|friend-request\/respond|friendship))?$/.test(path)&&!path.startsWith('/api/cloud/conversations/')&&!path.startsWith('/api/store')&&!path.startsWith('/api/groups')&&!/^\/api\/users\/[^/]+\/messages$/.test(path)&&!/^\/api\/chat-messages\//.test(path)&&!/^\/api\/chat-preferences\//.test(path)&&!/^\/api\/(?:posts|shorts)\/[^/]+$/.test(path)&&!/^\/api\/posts\/[^/]+\/(?:like|reactions|comments(?:\/[^/]+(?:\/reaction)?)?|bookmark|share)$/.test(path)&&!/^\/api\/shorts\/[^/]+\/(?:like|comments(?:\/[^/]+(?:\/reaction)?)?)$/.test(path)&&!/^\/api\/chat-attachments\/[^/]+$/.test(path)&&!/^\/api\/posts\/[^/]+\/media$/.test(path)&&!/^\/api\/shorts\/[^/]+\/video$/.test(path))return json({error:'Cloud route not ready'},503);
  // Hyperdrive owns the private connection and verifies origin TLS against provider CA.
  // No database response caching: session revocations / wallet reads must be fresh.
- if(!env.HYPERDRIVE)return json({error:'Database binding not ready'},503);
- const client=new pg.Client(env.PC_POSTGRES_OPTIONS||{connectionString:env.HYPERDRIVE.connectionString,connectionTimeoutMillis:10000,query_timeout:10000});
+ const token=cookie(request);
+ if(isGarden&&!token)return json({code:'GARDEN_AUTH_REQUIRED',error:'Vui lòng đăng nhập.'},401);
+ const hyperdrive=isGarden?(env.GARDENS_HYPERDRIVE||env.HYPERDRIVE):env.HYPERDRIVE;
+ if(!hyperdrive&&!env.PC_POSTGRES_OPTIONS)return json({error:'Database binding not ready'},503);
+ const client=new pg.Client(env.PC_POSTGRES_OPTIONS||{connectionString:hyperdrive.connectionString,connectionTimeoutMillis:10000,query_timeout:10000});
  const bgTasks=[];
- let chatClient;let stage='request';try{
+ const runBackground=promise=>{
+  const safe=Promise.resolve(promise).catch(()=>{});
+  if(typeof ctx?.waitUntil==='function'){bgTasks.push(safe);return Promise.resolve();}
+  return safe;
+ };
+ let chatClient;
+ const chatEnvironment=async()=>{
+  if(!env.CHAT_POSTGRES_OPTIONS&&!env.CHAT_HYPERDRIVE)return env;
+  chatClient=new pg.Client(env.CHAT_POSTGRES_OPTIONS||{connectionString:env.CHAT_HYPERDRIVE.connectionString,connectionTimeoutMillis:10000,query_timeout:10000});
+  await chatClient.connect();
+  return {...env,CHAT_DB:createPostgresChatAdapter(chatClient)};
+ };
+ let stage='request';try{
+  if(isGarden){
+   stage='gardens-connect';await client.connect();
+   const identity=createPostgresIdentity({client});
+   // Keep session and gameplay reads in transactions for Hyperdrive freshness.
+   const authenticate=()=>postgresGardenTransaction(client,()=>identity.authenticate(token));
+   stage='gardens';return await gardensRoute({request,env,client,authenticate,chatEnvironment,json,runBackground});
+  }
   if(!['GET','HEAD','POST','PATCH','DELETE'].includes(request.method))return json({error:'Method not allowed'},405);
   if(!['GET','HEAD'].includes(request.method)){
    const hasBody=Number(request.headers.get('Content-Length')||0)>0;
@@ -113,7 +139,7 @@ export default {async fetch(request,env,ctx){
    const token=await identity.createSession(user.id);
    return json({user:profile(user,true)},200,{'Set-Cookie':`kinnect_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=604800`});
   }
-  const token=cookie(request),user=await identity.authenticate(token);
+  const user=await identity.authenticate(token);
   if(!user)return json({error:'Vui lòng đăng nhập.'},401);
   const avatarMatch=path.match(/^\/api\/users\/([A-Za-z0-9_-]+)\/(avatar|cover)$/);
   if(avatarMatch&&['GET','HEAD'].includes(request.method)){
@@ -164,18 +190,12 @@ export default {async fetch(request,env,ctx){
    if(!obj)return json({error:'Không tìm thấy media.'},404);
    return new Response(obj.body,{status:200,headers:{...baseHeaders,'Content-Length':String(obj.size??total)}});
   }
-  const runBackground=promise=>{
-   const safe=Promise.resolve(promise).catch(()=>{});
-   if(typeof ctx?.waitUntil==='function'){bgTasks.push(safe);return Promise.resolve();}
-   return safe;
-  };
   const feed=await basicFeed({request,env,client,user,json,runBackground});if(feed)return feed;
   const videos=await basicVideos({request,env,client,user,json,runBackground});if(videos)return videos;
   const directory=await basicDirectory({request,env,client,user,json,runBackground});if(directory)return directory;
   if(path==='/api/call-config'&&request.method==='GET')return json(await createCallConfig({env})());
   if((env.CHAT_POSTGRES_OPTIONS||env.CHAT_HYPERDRIVE)&&(/\/messages(?:\/|$)/.test(path)||['/api/groups','/api/conversations','/api/notifications'].includes(path)||path.startsWith('/api/groups/')||path.startsWith('/api/chat-attachments/')||path.startsWith('/api/chat-messages/')||path.startsWith('/api/chat-preferences/'))){
-   stage='chat-postgres-connect';chatClient=new pg.Client(env.CHAT_POSTGRES_OPTIONS||{connectionString:env.CHAT_HYPERDRIVE.connectionString,connectionTimeoutMillis:10000,query_timeout:10000});
-   await chatClient.connect();env={...env,CHAT_DB:createPostgresChatAdapter(chatClient)};
+   stage='chat-postgres-connect';env=await chatEnvironment();
   }
   const attachmentRes=await serveChatAttachment({request,env,client,user,json});if(attachmentRes)return attachmentRes;
   const groupCallMatch=path.match(/^\/api\/groups\/([A-Za-z0-9-]+)\/call$/);

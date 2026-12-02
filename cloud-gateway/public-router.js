@@ -1,7 +1,34 @@
 import { sharedApiPath } from '../lib/shared-api-paths.js';
 const json = (value, status = 200) => Response.json(value, { status, headers: { 'Cache-Control': 'no-store' } });
+const gardenAssets = new Set(['/v2-gardens.js', '/v2-gardens.css', '/v2-games.js']);
+export const gardenAssetPath = path => gardenAssets.has(path);
+
+async function gardenAsset(request, env, url) {
+    if (!['GET', 'HEAD'].includes(request.method)) return json({ error: 'Method not allowed' }, 405);
+    if (!env.LEGACY_ORIGIN || env.SERVERLESS_ONLY === 'true') return json({ error: 'Origin unavailable' }, 503);
+    try {
+        const target = new URL(url.pathname + url.search, env.LEGACY_ORIGIN);
+        if (target.protocol !== 'https:' || target.username || target.password) throw Error('Invalid asset origin');
+        const headers = new Headers();
+        for (const key of ['Accept', 'If-None-Match', 'If-Modified-Since']) {
+            const value = request.headers.get(key);
+            if (value) headers.set(key, value);
+        }
+        const response = await fetch(new Request(target, { method: request.method, headers, redirect: 'manual', signal: AbortSignal.timeout(8000) }));
+        if (response.status === 304 || response.status < 300 || response.status === 404) {
+            const publicHeaders = new Headers(response.headers);
+            publicHeaders.delete('Set-Cookie');
+            return new Response(response.body, { status: response.status, headers: publicHeaders });
+        }
+    } catch {
+        // The origin may be offline.
+    }
+    return json({ error: 'Origin unavailable' }, 503);
+}
+
 export async function publicRoute(request, env) {
     const url = new URL(request.url), path = url.pathname;
+    if (gardenAssetPath(path)) return gardenAsset(request, env, url);
     if (!env.PREVIEW_KEY || !env.CLOUD_API) return json({ error: 'Dịch vụ đang kết nối lại.' }, 503);
     if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return json({ error: 'Phương thức không hỗ trợ.' }, 405);
     if (!['GET', 'HEAD'].includes(request.method)) {

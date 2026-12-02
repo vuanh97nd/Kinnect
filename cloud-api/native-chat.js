@@ -56,8 +56,8 @@ const SQL = {
     rejoinMember: `INSERT INTO chat_members(conversation_id,user_id,role,joined_at,left_at) VALUES(?,?,?,?,NULL) ON CONFLICT(conversation_id,user_id) DO UPDATE SET left_at=NULL,role=excluded.role,joined_at=excluded.joined_at`,
     setMemberRole: `UPDATE chat_members SET role=? WHERE conversation_id=? AND user_id=? AND left_at IS NULL`,
 };
-export async function nativeChatRoute({ request, env, client, user, json, runBackground }) {
-    const urlObj = new URL(request.url), path = urlObj.pathname, dm = path.match(/^\/api\/users\/([A-Za-z0-9-]+)\/messages$/), group = path.match(/^\/api\/groups\/([A-Za-z0-9-]+)(?:\/(messages|leave|members|roles))?$/), msgAction = path.match(/^\/api\/chat-messages\/(direct|group)\/([A-Za-z0-9-]+)(?:\/(recall|reaction|pin))?$/), prefRoute = path.match(/^\/api\/chat-preferences\/(direct|group)\/([A-Za-z0-9-]+)$/);
+export async function nativeChatRoute({ request, env, client, user, json, runBackground, gardenInvite = false }) {
+    const urlObj = new URL(request.url), path = urlObj.pathname, dm = path.match(/^\/api\/users\/([A-Za-z0-9_-]+)\/messages$/), group = path.match(/^\/api\/groups\/([A-Za-z0-9_-]+)(?:\/(messages|leave|members|roles))?$/), msgAction = path.match(/^\/api\/chat-messages\/(direct|group)\/([A-Za-z0-9-]+)(?:\/(recall|reaction|pin))?$/), prefRoute = path.match(/^\/api\/chat-preferences\/(direct|group)\/([A-Za-z0-9-]+)$/);
     if (!['/api/conversations', '/api/groups'].includes(path) && !dm && !group && !msgAction && !prefRoute) return null;
     const db = env.CHAT_DB;
     const blocked = (await client.query('SELECT target AS id FROM kinnect_core.blocks WHERE actor=$1 UNION SELECT actor AS id FROM kinnect_core.blocks WHERE target=$1', [user.id])).rows.map(x => x.id);
@@ -307,6 +307,12 @@ export async function nativeChatRoute({ request, env, client, user, json, runBac
             });
         }
         if (request.method === 'POST') {
+            if (gardenInvite && group) {
+                const excluded = new Set(await excludedFor(ctx.members.map(member => member.user_id)));
+                if (!ctx.members.some(member => member.user_id !== user.id && !excluded.has(member.user_id))) {
+                    return json({ code: 'GARDEN_INVITE_NO_RECIPIENTS', error: 'Không có thành viên có thể nhận lời mời.' }, 403);
+                }
+            }
             const b = await body(MAX_ATTACHMENT_JSON_CHARS);
             const bodyText = typeof b.body === 'string' ? b.body.trim().slice(0, 2000) : '';
             let file = null;
