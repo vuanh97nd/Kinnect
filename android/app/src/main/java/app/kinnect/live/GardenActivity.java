@@ -6,9 +6,14 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.text.TextUtils;
@@ -43,7 +48,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   private boolean busy, dark;
   private long gold = -1, weeklyScore = -1;
   private int scoreRequest;
-  private int selectedId, ink, background, card, accent;
+  private int selectedId, ink, background;
   private LinearLayout controls, menu;
   private TextView title, subtitle, status, goldHud, scoreHud, helpHud, selection;
   private Button mode, shop, inventory, orders, social, settings;
@@ -56,9 +61,17 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   private boolean readyAllowed;
   private String readyLabel, selectionLabel;
 
+  public static Intent intent(Context context, String gameId) {
+    return intent(context, gameId, null);
+  }
+
   public static Intent intent(Context context, String gameId, String myId) {
     return new Intent(context, GardenActivity.class).putExtra(EXTRA_GAME_ID, gameId)
         .putExtra(EXTRA_MY_ID, myId);
+  }
+
+  static Intent visitIntent(Context context, GardenModels.VisitLink link) {
+    return visitIntent(context, link, null);
   }
 
   static Intent visitIntent(Context context, GardenModels.VisitLink link, String myId) {
@@ -69,9 +82,8 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     dark = WebTheme.isDark(this);
     super.onCreate(saved);
     NativeApi.shared.initialize(this, ServerConfig.DEFAULT_ORIGIN);
-    ink = dark ? 0xffedf2fa : 0xff1e2932;
-    background = dark ? 0xff172126 : 0xfff6f8f5;
-    card = dark ? 0xff27343d : 0xffffffff;
+    ink = dark ? 0xffffead0 : 0xff4a3020;
+    background = dark ? 0xff30231f : 0xfff8ead7;
     getWindow().setStatusBarColor(background);
     getWindow().setNavigationBarColor(background);
     getWindow().getDecorView().setSystemUiVisibility(dark ? 0
@@ -93,7 +105,8 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     LinearLayout header = new LinearLayout(this);
     header.setGravity(Gravity.CENTER_VERTICAL);
     page.addView(header);
-    Button back = button("‹", this::leave);
+    Button back = compactButton("‹", this::leave);
+    back.setTextSize(22);
     back.setContentDescription("Quay lại");
     header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
     LinearLayout identity = vertical();
@@ -106,11 +119,18 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     subtitle.setSingleLine();
     subtitle.setEllipsize(TextUtils.TruncateAt.END);
     identity.addView(subtitle);
-    mode = button("Đổi vườn", this::showModes);
+    mode = compactButton("Đổi vườn", this::showModes);
+    mode.setPadding(dp(11), 0, dp(11), 0);
     header.addView(mode, new LinearLayout.LayoutParams(-2, -2));
 
     LinearLayout hud = new LinearLayout(this);
-    page.addView(hud, new LinearLayout.LayoutParams(-1, -2));
+    hud.setPadding(dp(4), dp(5), dp(4), dp(5));
+    hud.setBackground(gradient(dark ? 0xff805738 : 0xffc99260,
+        dark ? 0xff4c3023 : 0xff9c623b, dark ? 0xff996c49 : 0xff8c5635, 16));
+    hud.setElevation(dp(3));
+    LinearLayout.LayoutParams hudParams = new LinearLayout.LayoutParams(-1, -2);
+    hudParams.setMargins(dp(2), dp(4), dp(2), dp(4));
+    page.addView(hud, hudParams);
     goldHud = hudStat(hud);
     scoreHud = hudStat(hud);
     helpHud = hudStat(hud);
@@ -121,7 +141,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
 
     viewport = new ScrollView(this);
     viewport.setFillViewport(true);
-    viewport.setBackground(surface(card, 16));
+    viewport.setBackground(surface(dark ? 0xff503827 : 0xfffff4de, 16));
     viewport.setClipToOutline(true);
     LinearLayout.LayoutParams field = new LinearLayout.LayoutParams(-1, 0, 1);
     field.topMargin = dp(6);
@@ -131,15 +151,22 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     viewport.addView(board, new ScrollView.LayoutParams(-1, -2));
 
     selection = text("", 13, true);
-    selection.setPadding(dp(4), dp(5), dp(4), 0);
+    selection.setPadding(dp(9), dp(6), dp(9), 0);
     selection.setSingleLine();
     selection.setEllipsize(TextUtils.TruncateAt.END);
-    page.addView(selection);
+    LinearLayout tray = vertical();
+    tray.setBackground(gradient(dark ? 0xff54392a : 0xfffff4de,
+        dark ? 0xff3e2a21 : 0xffefd3ad, dark ? 0xff825a3e : 0xffcfac80, 14));
+    LinearLayout.LayoutParams trayParams = new LinearLayout.LayoutParams(-1, -2);
+    trayParams.topMargin = dp(6);
+    page.addView(tray, trayParams);
+    tray.addView(selection);
     HorizontalScrollView actions = new HorizontalScrollView(this);
     actions.setFillViewport(true);
-    actions.setMinimumHeight(dp(51));
+    actions.setMinimumHeight(dp(55));
     actions.setHorizontalScrollBarEnabled(false);
-    page.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+    actions.setPadding(dp(6), 0, dp(6), dp(4));
+    tray.addView(actions, new LinearLayout.LayoutParams(-1, -2));
     controls = new LinearLayout(this);
     actions.addView(controls, new HorizontalScrollView.LayoutParams(-2, -2));
 
@@ -287,7 +314,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
 
   private void render() {
     boolean sky = isSky();
-    accent = sky ? (dark ? 0xffd3c3ff : 0xff544487) : (dark ? 0xffb5e5c4 : 0xff32644a);
+    int accent = sky ? (dark ? 0xffd3c3ff : 0xff544487) : (dark ? 0xffb5e5c4 : 0xff32644a);
     title.setText(gameId == null ? "Trò chơi" : GardenModels.title(gameId));
     title.setTextColor(accent);
     mode.setEnabled(!busy && pending == null);
@@ -466,19 +493,32 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     showPanel(slot.label(isSky()), detail);
   }
 
-  private void showSeeds(GardenModels.Slot slot) {
-    LinearLayout detail = vertical();
+  private void seedControls(GardenModels.Slot slot, boolean available) {
+    boolean hasSeeds = false;
     for (GardenModels.Item item : snapshot.inventory) {
       if (!item.id.startsWith("seed:") || item.quantity <= 0) continue;
+      hasSeeds = true;
       String cropId = item.id.substring(5);
-      actionButton(detail, GardenModels.cropName(cropId) + " × " + item.quantity, true,
+      String name = GardenModels.cropName(cropId);
+      Button seed = contextButton(name + " × " + item.quantity, available,
           () -> send(command("plant", slot).put("cropId", cropId)));
+      seed.setContentDescription("Gieo " + name + ", còn " + item.quantity + " hạt");
+      Bitmap crop = board.cropArt(cropId);
+      if (crop != null) {
+        BitmapDrawable icon = new BitmapDrawable(getResources(), crop);
+        float scale = (float) dp(26) / Math.max(crop.getWidth(), crop.getHeight());
+        icon.setBounds(0, 0, Math.round(crop.getWidth() * scale),
+            Math.round(crop.getHeight() * scale));
+        seed.setCompoundDrawablePadding(dp(5));
+        seed.setCompoundDrawablesRelative(icon, null, null, null);
+      }
     }
-    if (detail.getChildCount() == 0) {
-      addText(detail, "Kho đã hết hạt giống.", 15, false);
-      actionButton(detail, "Cửa hàng", true, this::showShop);
+    if (hasSeeds) {
+      selection.setText(selectionLabel + " · Chọn hạt để gieo");
+    } else {
+      selection.setText(selectionLabel + " · Hết hạt giống");
+      contextButton("Cửa hàng", available, this::showShop);
     }
-    showPanel("Chọn hạt giống", detail);
   }
 
   private boolean canHelp(GardenModels.Job job) {
@@ -491,7 +531,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     boolean own = friendId == null;
     boolean available = !busy && (own || job != null && canHelp(job));
     if (job == null) {
-      if (own) contextButton("Trồng", available, () -> showSeeds(slot));
+      if (own) seedControls(slot, available);
     } else {
       if (job.wateredAtMs == null) {
         contextButton(own ? "Tưới nước" : "Tưới hộ", available, () -> {
@@ -943,7 +983,8 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     TextView stat = text("", 13, true);
     stat.setGravity(Gravity.CENTER);
     stat.setPadding(dp(3), dp(4), dp(3), dp(4));
-    stat.setBackground(surface(card, 12));
+    stat.setBackground(gradient(dark ? 0xff67482f : 0xfffff3d7,
+        dark ? 0xff503624 : 0xfff1d5a6, dark ? 0xff9f7652 : 0xffb28356, 12));
     LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
     params.setMargins(dp(2), 0, dp(2), 0);
     row.addView(stat, params);
@@ -987,12 +1028,31 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     return surface;
   }
 
+  private GradientDrawable gradient(int top, int bottom, int edge, int radius) {
+    GradientDrawable drawable = new GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM, new int[] {top, bottom});
+    drawable.setCornerRadius(dp(radius));
+    drawable.setStroke(dp(1), edge);
+    return drawable;
+  }
+
+  private Drawable raisedButton() {
+    GradientDrawable base = surface(dark ? 0xff2a1b15 : 0xff9c6845, 12);
+    GradientDrawable face = gradient(dark ? 0xff765438 : 0xfffff1d1,
+        dark ? 0xff573923 : 0xffe9bd88, dark ? 0xffb48c60 : 0xffb98558, 12);
+    LayerDrawable layers = new LayerDrawable(new Drawable[] {base, face});
+    layers.setLayerInset(1, 0, 0, 0, dp(3));
+    return layers;
+  }
+
   private void styleAction(Button button) {
     int[][] states = {{-android.R.attr.state_enabled}, {}};
-    int[] colors = {dark ? 0xffa0abb6 : 0xff636c72, accent == 0 ? ink : accent};
+    int[] colors = {dark ? 0xffcdb49b : 0xff73583f, ink};
     button.setTextColor(new ColorStateList(states, colors));
-    button.setBackground(new RippleDrawable(
-        ColorStateList.valueOf(dark ? 0x40ffffff : 0x300d4028), surface(card, 12), null));
+    StateListDrawable faces = new StateListDrawable();
+    faces.addState(states[0], surface(dark ? 0xff473327 : 0xffeedec7, 12));
+    faces.addState(states[1], raisedButton());
+    button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x337d4828), faces, null));
   }
 
   private Button actionButton(LinearLayout parent, String label, boolean enabled, Runnable handler) {

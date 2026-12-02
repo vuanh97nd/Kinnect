@@ -226,6 +226,13 @@ public class GardenModelsTest {
     assertEquals(1f, GardenCanvasView.squashScale(1.1f), 0f);
   }
 
+  @Test public void centerCropCoversTallAndWideViewportsAtTheSourceAspectRatio() {
+    assertEquals(1f, GardenCanvasView.centerCropScale(1280, 720, 360, 720), 0f);
+    assertEquals(.75f, GardenCanvasView.centerCropScale(1280, 720, 960, 300), 0f);
+    assertEquals(.5f, GardenCanvasView.centerCropScale(1280, 720, 640, 360), 0f);
+    assertEquals(0f, GardenCanvasView.centerCropScale(1280, 720, 0, 0), 0f);
+  }
+
   @Test public void floatingRewardRisesQuicklyAndEasesToItsFinalHeight() {
     assertEquals(0f, GardenCanvasView.rewardRise(-.1f), 0f);
     assertEquals(0f, GardenCanvasView.rewardRise(0f), 0f);
