@@ -2038,6 +2038,9 @@ public class MainActivity extends Activity {
     quickStrip.addView(quickMatchTile, q2);
     content.addView(quickStrip, qsp);
 
+    content.addView(button(I18n.t("Nông Trại và Khu Vườn Trên Mây"),
+        () -> startActivity(GardenActivity.intent(this, null))));
+
     // 3. Category filter pills: Tất cả · Cờ bàn · Vui nhóm
     final LinearLayout filterRow = row();
     LinearLayout.LayoutParams frp = new LinearLayout.LayoutParams(-1, -2);
@@ -14638,6 +14641,13 @@ public class MainActivity extends Activity {
           if (m.optBoolean("recalled"))
             t.setTypeface(null, Typeface.ITALIC);
           bubble.addView(t);
+          if (!m.optBoolean("recalled")) {
+            GardenModels.VisitLink garden = GardenModels.VisitLink.fromMessage(body, server());
+            if (garden != null) {
+              bubble.addView(button(I18n.t("Ghé vườn"), () ->
+                  startActivity(GardenActivity.visitIntent(this, garden))));
+            }
+          }
         }
         final Runnable refresh = () -> {
           lastMessages = "";

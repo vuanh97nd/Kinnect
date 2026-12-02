@@ -31,6 +31,32 @@ struct GardenApiClient {
         return result.users
     }
 
+    func groups() async throws -> [GardenFriends.Friend] {
+        struct Groups: Decodable { let groups: [GardenFriends.Friend] }
+        let result: Groups = try await request(path: "/api/groups")
+        return result.groups
+    }
+
+    func invite(_ id: String, group: Bool, origin: String) async throws {
+        struct Receipt: Decodable { let messageId: String }
+        let _: Receipt = try await request(path: base + "/invite", method: "POST",
+                                           body: [group ? "groupId" : "targetUserId": id], origin: origin)
+    }
+
+    func share(_ milestone: GardenMilestone, origin: String) async throws {
+        struct Receipt: Decodable { let id: String }
+        let _: Receipt = try await request(path: base + "/share", method: "POST",
+                                           body: ["milestoneId": milestone.rawValue], origin: origin)
+    }
+
+    static func visitError(_ error: Error) -> String {
+        if let apiError = error as? KinnectAPIError,
+           case .serverError(let status, _) = apiError, status == 403 || status == 404 {
+            return "Không thể ghé vườn này. Kiểm tra tình trạng kết bạn, chặn hoặc quyền ghé vườn."
+        }
+        return error.localizedDescription
+    }
+
     func friend(_ userId: String) async throws -> GardenSnapshot {
         try await snapshot(path: friendPath(userId), owner: userId)
     }
@@ -40,8 +66,7 @@ struct GardenApiClient {
     }
 
     private func friendPath(_ userId: String) throws -> String {
-        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
-        guard (1...96).contains(userId.utf8.count), userId.unicodeScalars.allSatisfy(allowed.contains) else {
+        guard GardenVisitLink.validUserId(userId) else {
             throw KinnectAPIError.invalidURL
         }
         return base + "/friends/" + userId

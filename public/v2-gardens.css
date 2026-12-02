@@ -24,7 +24,7 @@
 .garden-game :is(button, select) {
   min-height: 40px;
   max-width: 100%;
-  border: 1px solid var(--k-line, #d2dbd4);
+  border: 1px solid var(--k-line, rgb(210 219 212));
   border-radius: 0.65rem;
   padding: 0.45rem 0.7rem;
   background: var(--k-card, #fff);
@@ -88,7 +88,7 @@
   align-content: start;
   gap: 0.65rem;
   padding: 0.9rem;
-  border: 1px solid var(--k-line, #d2dbd4);
+  border: 1px solid var(--k-line, rgb(210 219 212));
   border-radius: 1rem;
   background: var(--k-card, #fff);
 }
@@ -182,7 +182,7 @@
   flex-wrap: wrap;
   gap: 0.4rem 0.65rem;
   padding-top: 0.55rem;
-  border-top: 1px solid var(--k-line, #d2dbd4);
+  border-top: 1px solid var(--k-line, rgb(210 219 212));
 }
 
 .garden-list > li > :last-child {
@@ -200,11 +200,31 @@
 
 .garden-error, .garden-notice {
   padding: 0.7rem;
-  border: 1px solid var(--k-line, #d2dbd4);
+  border: 1px solid var(--k-line, rgb(210 219 212));
   border-radius: 0.7rem;
   background: var(--k-card, #fff);
 }
 
 .garden-error button {
   margin: 0.5rem 0.5rem 0 0;
+}
+
+.garden-social {
+  display: grid;
+  gap: 0.65rem;
+  align-content: start;
+}
+
+.garden-social label {
+  display: block;
+}
+
+.garden-social select {
+  display: block;
+  width: 100%;
+  margin-block-start: 0.25rem;
+}
+
+.garden-social input[type="checkbox"] {
+  accent-color: var(--garden-accent);
 }

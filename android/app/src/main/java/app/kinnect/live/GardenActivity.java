@@ -12,18 +12,25 @@ import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 public final class GardenActivity extends Activity implements GardenCanvasView.Listener {
   public static final String EXTRA_GAME_ID = "gameId";
+  private static final String EXTRA_VISIT = "visit";
+  private static final String EXTRA_FRIEND_NAME = "friendName";
 
   private final GardenModels.ServerClock clock = new GardenModels.ServerClock(SystemClock::elapsedRealtime);
+  private final Set<String> helpedJobs = new HashSet<>();
   private GardenApiClient api;
   private GardenModels.Snapshot snapshot;
+  private GardenModels.Assistance assistance;
   private GardenApiClient.Command pending;
   private String gameId, friendId, friendName, actionOrigin, actionSession;
   private String message = "";
@@ -42,6 +49,10 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
 
   public static Intent intent(Context context, String gameId) {
     return new Intent(context, GardenActivity.class).putExtra(EXTRA_GAME_ID, gameId);
+  }
+
+  static Intent visitIntent(Context context, GardenModels.VisitLink link) {
+    return intent(context, link.gameId).putExtra(EXTRA_VISIT, link.userId);
   }
 
   @Override protected void onCreate(Bundle saved) {
@@ -95,7 +106,8 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
 
     String initial = saved == null ? getIntent().getStringExtra(EXTRA_GAME_ID)
         : saved.getString(EXTRA_GAME_ID);
-    if (GardenModels.supports(initial)) open(initial);
+    String visit = saved == null ? getIntent().getStringExtra(EXTRA_VISIT) : saved.getString(EXTRA_VISIT);
+    if (GardenModels.supports(initial)) open(initial, visit, saved == null ? null : saved.getString(EXTRA_FRIEND_NAME));
     else render();
   }
 
@@ -103,12 +115,16 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     super.onNewIntent(intent);
     setIntent(intent);
     String requested = intent.getStringExtra(EXTRA_GAME_ID);
-    if (GardenModels.supports(requested) && !busy && pending == null) open(requested);
+    if (GardenModels.supports(requested) && !busy && pending == null) {
+      open(requested, intent.getStringExtra(EXTRA_VISIT), null);
+    }
   }
 
   @Override protected void onSaveInstanceState(Bundle out) {
     super.onSaveInstanceState(out);
     out.putString(EXTRA_GAME_ID, gameId);
+    out.putString(EXTRA_VISIT, friendId);
+    out.putString(EXTRA_FRIEND_NAME, friendName);
   }
 
   @Override protected void onResume() {
@@ -137,10 +153,18 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   }
 
   private void open(String id) {
+    open(id, null, null);
+  }
+
+  private void open(String id, String visit, String name) {
     dismissDialog();
+    if (!id.equals(gameId)) {
+      helpedJobs.clear();
+      assistance = null;
+    }
     gameId = id;
-    friendId = null;
-    friendName = null;
+    friendId = GardenModels.validUserId(visit) ? visit : null;
+    friendName = name == null ? friendId : name;
     selectedId = 0;
     snapshot = null;
     api = new GardenApiClient(NativeApi.shared, id);
@@ -153,15 +177,37 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     message = "Đang tải khu vườn…";
     render();
     if (friendId == null) api.me(this::loaded);
-    else api.friend(friendId, this::loaded);
+    else if (snapshot == null) api.visit(friendId, this::visited);
+    else api.friend(friendId, (data, error, status) -> {
+      if (gone()) return;
+      if (data == null) loaded(null, error, status);
+      else refreshQuota(() -> loaded(data, null, status));
+    });
+  }
+
+  private void visited(GardenModels.Snapshot data, String error, int status) {
+    if (gone()) return;
+    if (data == null) loaded(null, error, status);
+    else refreshQuota(() -> loaded(data, null, status));
+  }
+
+  private void refreshQuota(Runnable done) {
+    api.me((own, error, status) -> {
+      if (gone()) return;
+      if (own != null) assistance = own.assistance;
+      if (status == -1 || status == 401) loaded(null, error, status);
+      else done.run();
+    });
   }
 
   private void loaded(GardenModels.Snapshot data, String error, int status) {
     if (gone()) return;
     busy = false;
-    message = error == null ? "" : error;
+    boolean inaccessible = friendId != null && (status == 403 || status == 404);
+    message = inaccessible ? GardenModels.VISIT_ERROR : error == null ? "" : error;
     if (data != null) accept(data);
-    else if (status == -1 || status == 401) snapshot = null;
+    else if (inaccessible || status == -1 || status == 401) snapshot = null;
+    if (status == -1 || status == 401) assistance = null;
     render();
   }
 
@@ -169,6 +215,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     if (snapshot != null && (data.revision < snapshot.revision
         || (data.revision == snapshot.revision && data.serverNowMs < snapshot.serverNowMs))) return;
     snapshot = data;
+    if (data.assistance != null) assistance = data.assistance;
     clock.sync(data.serverNowMs);
   }
 
@@ -187,6 +234,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
 
     controls.removeAllViews();
     if (gameId == null) return;
+    if (assistance != null) addText(controls, assistance.label(), 14, false);
     if (pending != null) {
       actionButton(controls, "Thử lại thao tác", !busy, () -> send(pending));
       actionButton(controls, "Đồng bộ lại", !busy, () -> {
@@ -200,6 +248,13 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
       if (sky) actionButton(controls, "Tầng mây", !busy, this::showTiers);
       else actionButton(controls, "Đơn hàng NPC", !busy, this::showOrders);
       actionButton(controls, "Bạn bè", !busy, this::loadFriends);
+      if (snapshot.privacy != null) {
+        actionButton(controls, "Quyền riêng tư vườn", !busy, this::showPrivacy);
+      }
+      boolean canInvite = snapshot.privacy == null || snapshot.privacy.allowFriendVisit;
+      actionButton(controls, "Mời qua Chat", !busy && canInvite, this::showInvite);
+      if (!canInvite) addText(controls, "Bật quyền ghé vườn để gửi lời mời.", 14, false);
+      actionButton(controls, "Chia sẻ lên Feed", !busy, this::showShare);
       actionButton(controls, "Xếp hạng tuần", !busy, this::loadRanking);
     }
     if (friendId != null) actionButton(controls, "Về vườn của bạn", !busy, () -> open(gameId));
@@ -273,6 +328,22 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
         }
         readyAllowed = job.wateredAtMs != null;
         readyButton = actionButton(detail, "Thu hoạch", false, () -> send(jobCommand("harvest", slot)));
+      } else {
+        if (assistance != null) addText(detail, assistance.label(), 14, false);
+        boolean alreadyHelped = helpedJobs.contains(friendId + "/" + job.id);
+        boolean canHelp = !alreadyHelped && (assistance == null || assistance.remaining() > 0);
+        if (alreadyHelped) addText(detail, "Bạn đã giúp cây này.", 15, false);
+        if (job.wateredAtMs == null) {
+          actionButton(detail, "Tưới hộ", canHelp, () -> help("water_friend", slot));
+        }
+        if (isSky() && job.hasBug) {
+          actionButton(detail, "Bắt bọ hộ", canHelp, () -> help("catch_bug_friend", slot));
+        }
+        if (snapshot.allowFriendHelpHarvest && job.wateredAtMs != null) {
+          addText(detail, "Nông sản sẽ vào kho của chủ vườn.", 15, false);
+          readyAllowed = canHelp;
+          readyButton = actionButton(detail, "Thu hoạch hộ", false, () -> help("harvest_friend", slot));
+        }
       }
     }
     if (own && slot.pot != null && slot.pot.canUpgrade) {
@@ -388,18 +459,73 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   }
 
   private void visit(GardenModels.Person person) {
+    open(gameId, person.id, person.name);
+  }
+
+  private void help(String action, GardenModels.Slot slot) {
+    send(GardenApiClient.Command.help(action, friendId, slot));
+  }
+
+  private void showPrivacy() {
+    GardenModels.Privacy privacy = snapshot.privacy;
+    LinearLayout detail = vertical();
+    CheckBox visit = checkBox(detail, "Cho phép bạn bè ghé vườn", privacy.allowFriendVisit);
+    CheckBox harvest = checkBox(detail, "Cho phép bạn bè thu hoạch hộ", privacy.allowFriendHelpHarvest);
+    CheckBox push = privacy.gardenPushEnabled == null ? null
+        : checkBox(detail, "Nhận thông báo khu vườn", privacy.gardenPushEnabled);
+    actionButton(detail, "Lưu quyền riêng tư", true, () -> send(GardenApiClient.Command.privacy(
+        visit.isChecked(), harvest.isChecked(), push == null ? null : push.isChecked())));
+    showPanel("Quyền riêng tư vườn", detail);
+  }
+
+  private CheckBox checkBox(LinearLayout detail, String label, boolean checked) {
+    CheckBox option = new CheckBox(this);
+    option.setText(label);
+    option.setTextColor(ink);
+    option.setChecked(checked);
+    detail.addView(option);
+    return option;
+  }
+
+  private void showInvite() {
+    LinearLayout detail = vertical();
+    actionButton(detail, "Chọn bạn bè", true, () -> loadInviteTargets(false));
+    actionButton(detail, "Chọn nhóm Chat", true, () -> loadInviteTargets(true));
+    showPanel("Mời ghé vườn qua Chat", detail);
+  }
+
+  private void loadInviteTargets(boolean group) {
     dismissDialog();
-    startLoading("Đang mở vườn bạn bè…");
-    api.visit(person.id, (data, error, status) -> {
-      if (gone()) return;
-      if (data != null) {
-        friendId = person.id;
-        friendName = person.name;
-        snapshot = null;
-        selectedId = 0;
+    startLoading("Đang tải danh sách Chat…");
+    GardenApiClient.Result<List<GardenModels.Person>> result = (people, error, status) -> {
+      if (!finishLoading(error, status)) return;
+      LinearLayout detail = vertical();
+      if (people.isEmpty()) addText(detail, group ? "Chưa có nhóm để mời." : "Chưa có bạn bè để mời.", 16, false);
+      for (GardenModels.Person person : people) {
+        actionButton(detail, "Mời " + person.name, true, () -> {
+          dismissDialog();
+          startLoading("Đang gửi lời mời…");
+          api.invite(group, person.id, (receipt, failure, code) ->
+              finishLoading(failure, code, "Đã gửi lời mời qua Chat."));
+        });
       }
-      loaded(data, error, status);
-    });
+      showPanel(group ? "Mời nhóm Chat" : "Mời bạn bè", detail);
+    };
+    if (group) api.groups(result);
+    else api.friends(result);
+  }
+
+  private void showShare() {
+    LinearLayout detail = vertical();
+    for (GardenModels.Milestone milestone : snapshot.milestones()) {
+      actionButton(detail, milestone.label, true, () -> {
+        dismissDialog();
+        startLoading("Đang chia sẻ thành tích…");
+        api.share(milestone.id, (receipt, failure, status) ->
+            finishLoading(failure, status, "Đã chia sẻ thành tích lên Feed."));
+      });
+    }
+    showPanel("Chia sẻ thành tích lên Feed", detail);
   }
 
   private void loadRanking() {
@@ -422,22 +548,30 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   }
 
   private boolean finishLoading(String error, int status) {
+    return finishLoading(error, status, "");
+  }
+
+  private boolean finishLoading(String error, int status, String success) {
     if (gone()) return false;
     busy = false;
-    message = error == null ? "" : error;
+    message = error == null ? success : error;
     if (status == -1 || status == 401) snapshot = null;
     render();
     return error == null;
   }
 
   private void send(GardenApiClient.Command command) {
-    if (busy || friendId != null) return;
+    String target = command.targetUserId();
+    boolean helping = friendId != null;
+    if (busy || (helping ? !friendId.equals(target) : !target.isEmpty())) return;
     dismissDialog();
     String origin = NativeApi.shared.origin();
     String session = NativeApi.shared.cookieFor(origin);
     if (pending == command && (!origin.equals(actionOrigin) || !session.equals(actionSession))) {
       pending = null;
       snapshot = null;
+      assistance = null;
+      helpedJobs.clear();
       refresh();
       return;
     }
@@ -450,16 +584,31 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
       if (data != null) {
         boolean retry = pending == command;
         pending = null;
+        if (helping) {
+          helpedJobs.add(target + "/" + command.payload().optString("jobId"));
+          assistance = data.assistance;
+          busy = true;
+          if (retry) refreshQuota(() -> reloadAfterHelp(command.successMessage()));
+          else reloadAfterHelp(command.successMessage());
+          return;
+        }
         if (retry) {
           refresh();
           return;
         }
         accept(data);
-        message = "Đã cập nhật khu vườn.";
+        message = command.successMessage();
       } else {
         pending = status == 0 || status >= 500 || (status >= 200 && status < 300) ? command : null;
         message = error;
-        if (status == 409) {
+        if (helping && status == 404) {
+          snapshot = null;
+          message = GardenModels.VISIT_ERROR;
+        } else if (helping && (status == 403 || status == 409 || status == 429)) {
+          busy = true;
+          refreshQuota(() -> reloadAfterHelp(error));
+          return;
+        } else if (status == 409) {
           String conflict = error;
           busy = true;
           render();
@@ -471,6 +620,11 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
       }
       render();
     });
+  }
+
+  private void reloadAfterHelp(String notice) {
+    api.friend(friendId, (latest, error, status) ->
+        loaded(latest, error == null ? notice : error, status));
   }
 
   private GardenApiClient.Command command(String action, GardenModels.Slot slot) {

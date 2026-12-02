@@ -34,6 +34,35 @@ final class GardenApiClient {
       put(field, value);
     }
 
+    static Command help(String action, String targetUserId, GardenModels.Slot slot) {
+      return new Command(action, "targetUserId", targetUserId)
+          .put("slotId", slot.id).put("jobId", slot.job.id);
+    }
+
+    static Command privacy(boolean visit, boolean harvest, Boolean push) {
+      Command command = new Command("update_privacy", "allowFriendVisit", visit)
+          .put("allowFriendHelpHarvest", harvest);
+      return push == null ? command : command.put("gardenPushEnabled", push);
+    }
+
+    String targetUserId() {
+      return body.optString("targetUserId", "");
+    }
+
+    String successMessage() {
+      switch (body.optString("action")) {
+        case "harvest_friend": return GardenModels.HARVEST_NOTICE;
+        case "water_friend":
+        case "catch_bug_friend": return "Đã giúp bạn bè.";
+        case "update_privacy": return "Đã lưu quyền riêng tư vườn.";
+        default: return "Đã cập nhật khu vườn.";
+      }
+    }
+
+    JSONObject payload() {
+      return body;
+    }
+
     Command put(String field, Object value) {
       try {
         body.put(field, value);
@@ -49,7 +78,7 @@ final class GardenApiClient {
   }
 
   void action(Command command, Result<GardenModels.Snapshot> result) {
-    request("POST", base + "/actions", command.body, this::snapshot, result);
+    request("POST", base + "/actions", command.payload(), this::snapshot, result);
   }
 
   void leaderboard(Result<List<GardenModels.Ranking>> result) {
@@ -58,6 +87,27 @@ final class GardenApiClient {
 
   void friends(Result<List<GardenModels.Person>> result) {
     request("GET", "/api/friends", null, GardenModels::friends, result);
+  }
+
+  void groups(Result<List<GardenModels.Person>> result) {
+    request("GET", "/api/groups", null, GardenModels::groups, result);
+  }
+
+  void invite(boolean group, String id, Result<String> result) {
+    request("POST", base + "/invite", body(group ? "groupId" : "targetUserId", id),
+        json -> json.getString("messageId"), result);
+  }
+
+  void share(String milestoneId, Result<String> result) {
+    request("POST", base + "/share", body("milestoneId", milestoneId), json -> json.getString("id"), result);
+  }
+
+  private static JSONObject body(String key, String value) {
+    try {
+      return new JSONObject().put(key, value);
+    } catch (JSONException invalid) {
+      throw new IllegalArgumentException(invalid);
+    }
   }
 
   void friend(String userId, Result<GardenModels.Snapshot> result) {

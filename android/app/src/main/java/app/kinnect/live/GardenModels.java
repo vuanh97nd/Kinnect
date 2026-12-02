@@ -1,5 +1,6 @@
 package app.kinnect.live;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -12,7 +13,54 @@ final class GardenModels {
   static final String FARM = "farm";
   static final String SKY = "sky-garden";
 
+  static final String VISIT_ERROR =
+      "Không thể ghé vườn này. Kiểm tra tình trạng kết bạn, chặn hoặc quyền ghé vườn.";
+  static final String HARVEST_NOTICE = "Đã thu hoạch hộ. Nông sản đã vào kho của chủ vườn.";
+
   private GardenModels() {}
+
+  static boolean validUserId(String id) {
+    return id != null && id.matches("[A-Za-z0-9_-]{1,96}");
+  }
+
+  static final class VisitLink {
+    final String gameId, userId;
+
+    private VisitLink(String gameId, String userId) {
+      this.gameId = gameId;
+      this.userId = userId;
+    }
+
+    static VisitLink parse(String link, String origin) {
+      try {
+        URI target = URI.create(link.trim());
+        URI server = URI.create(origin);
+        if (target.isAbsolute()) {
+          if (!server.getScheme().equalsIgnoreCase(target.getScheme())
+              || !server.getRawAuthority().equalsIgnoreCase(target.getRawAuthority())) return null;
+        } else if (target.getRawAuthority() != null) return null;
+        String path = target.getRawPath();
+        if (path == null || !path.startsWith("/games/")) return null;
+        String game = path.substring("/games/".length());
+        String query = target.getQuery();
+        if (!supports(game) || query == null || !query.startsWith("visit=")) return null;
+        String user = query.substring("visit=".length());
+        return validUserId(user) ? new VisitLink(game, user) : null;
+      } catch (IllegalArgumentException invalid) {
+        return null;
+      }
+    }
+
+    static VisitLink fromMessage(String body, String origin) {
+      for (String part : body.split("\\s+")) {
+        if (part.contains("/games/")) {
+          VisitLink link = parse(part, origin);
+          if (link != null) return link;
+        }
+      }
+      return null;
+    }
+  }
 
   static boolean supports(String gameId) {
     return FARM.equals(gameId) || SKY.equals(gameId);
@@ -63,7 +111,9 @@ final class GardenModels {
     final List<Order> orders;
     final List<CloudTier> cloudTiers;
     final List<Seed> seedShop;
-    final boolean visited;
+    final boolean visited, allowFriendHelpHarvest;
+    final Privacy privacy;
+    final Assistance assistance;
 
     Snapshot(JSONObject json) throws JSONException {
       gameId = json.getString("gameId");
@@ -85,9 +135,29 @@ final class GardenModels {
       }
       boardSlots = Collections.unmodifiableList(board);
       visited = json.optBoolean("visited");
+      allowFriendHelpHarvest = json.optBoolean("allowFriendHelpHarvest");
+      JSONObject settings = json.optJSONObject("privacy");
+      privacy = settings == null ? null : new Privacy(settings);
+      JSONObject help = json.optJSONObject("assistance");
+      assistance = help == null ? null : new Assistance(help);
       if (!supports(gameId) || revision < 0 || serverNowMs < 0) {
         throw new JSONException("Invalid garden snapshot");
       }
+    }
+
+    List<Milestone> milestones() {
+      List<Milestone> result = new ArrayList<>();
+      result.add(new Milestone("first_harvest", "Vụ thu hoạch đầu tiên"));
+      if (assistance != null && assistance.points > 0) {
+        result.add(new Milestone("first_help", "Lần đầu giúp bạn bè"));
+      }
+      if (orders.stream().anyMatch(order -> order.fulfilled)) {
+        result.add(new Milestone("first_order", "Đơn hàng đầu tiên"));
+      }
+      if (SKY.equals(gameId) && slots.stream().anyMatch(slot -> slot.id == 3)) {
+        result.add(new Milestone("sky_tier_2", "Tầng mây thứ hai"));
+      }
+      return result;
     }
 
     long quantity(String itemId) {
@@ -102,6 +172,45 @@ final class GardenModels {
         if (quantity(item.id) < item.quantity) return false;
       }
       return true;
+    }
+  }
+
+  static final class Privacy {
+    final boolean allowFriendVisit, allowFriendHelpHarvest;
+    final Boolean gardenPushEnabled;
+
+    Privacy(JSONObject json) throws JSONException {
+      allowFriendVisit = json.getBoolean("allowFriendVisit");
+      allowFriendHelpHarvest = json.getBoolean("allowFriendHelpHarvest");
+      gardenPushEnabled = json.isNull("gardenPushEnabled") ? null : json.getBoolean("gardenPushEnabled");
+    }
+  }
+
+  static final class Assistance {
+    final long points;
+    final int todayPoints, dailyCap;
+
+    Assistance(JSONObject json) throws JSONException {
+      points = json.getLong("points");
+      todayPoints = json.getInt("todayPoints");
+      dailyCap = json.getInt(json.isNull("dailyLimit") ? "dailyCap" : "dailyLimit");
+    }
+
+    int remaining() {
+      return Math.max(0, dailyCap - todayPoints);
+    }
+
+    String label() {
+      return "Lượt trợ giúp còn lại hôm nay: " + remaining() + "/" + dailyCap + " (UTC)";
+    }
+  }
+
+  static final class Milestone {
+    final String id, label;
+
+    Milestone(String id, String label) {
+      this.id = id;
+      this.label = label;
     }
   }
 
@@ -270,6 +379,10 @@ final class GardenModels {
 
   static List<Person> friends(JSONObject json) throws JSONException {
     return readArray(json.getJSONArray("users"), Person::new);
+  }
+
+  static List<Person> groups(JSONObject json) throws JSONException {
+    return readArray(json.getJSONArray("groups"), Person::new);
   }
 
   static final class ServerClock {
