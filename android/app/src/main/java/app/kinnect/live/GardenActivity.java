@@ -55,7 +55,6 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
 
   private final GardenModels.ServerClock clock = new GardenModels.ServerClock(SystemClock::elapsedRealtime);
   private final Set<String> helpedJobs = new HashSet<>();
-  private final Map<String, Bitmap> cropThumbnails = new HashMap<>();
   private final Map<Integer, Bitmap> uiArt = new HashMap<>();
   private GardenApiClient api;
   private GardenModels.Snapshot snapshot;
@@ -123,11 +122,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     viewport.setClipToOutline(false);
     viewport.setVerticalScrollBarEnabled(false);
     root.addView(viewport, new FrameLayout.LayoutParams(-1, -1));
-    for (String crop : new String[] {"radish", "carrot", "corn", "cloudberry"}) {
-      int id = getResources().getIdentifier("garden_crop_" + crop, "drawable", getPackageName());
-      if (id != 0) cropThumbnails.put(crop, BitmapFactory.decodeResource(getResources(), id));
-    }
-    board = new GardenCanvasView(this, clock, this, cropThumbnails);
+    board = new GardenCanvasView(this, clock, this, this::loadArt);
     board.setReducedMotion(displaySettings.getBoolean("reduceMotion", false));
     viewport.addView(board, new ScrollView.LayoutParams(-1, -2));
     viewport.addOnLayoutChangeListener((view, left, top, right, bottom,
@@ -243,7 +238,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     FrameLayout.LayoutParams goldPlate = new FrameLayout.LayoutParams(-1, dp(29), Gravity.CENTER_VERTICAL);
     goldPlate.leftMargin = dp(9);
     coinPill.addView(goldHud, goldPlate);
-    coinPill.addView(image(art("garden_icon_coin")),
+    coinPill.addView(image(loadArt("garden_icon_coin")),
         new FrameLayout.LayoutParams(dp(28), dp(28), Gravity.START | Gravity.CENTER_VERTICAL));
 
     helpHud = hudText("", 13);
@@ -688,11 +683,12 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     LinearLayout detail = vertical();
     addText(detail, slot.displayName(), 17, true);
     if (slot.pot != null) {
-      addText(detail, "Phẩm chất · " + slot.pot.qualityLabel, 15, false);
-      addText(detail, "Hiệu ứng · " + slot.pot.effectLabel, 15, false);
+      LinearLayout pot = visualCard("pot:" + slot.pot.quality, slot.pot.qualityLabel, 0);
+      detail.addView(pot, new LinearLayout.LayoutParams(-1, -2));
+      if (!slot.pot.effectLabel.isEmpty()) addText(pot, slot.pot.effectLabel, 15, false);
       if (friendId == null && slot.pot.canUpgrade) {
         long cost = slot.pot.upgradeCostGold;
-        actionButton(detail, "Nâng cấp chậu · " + cost + " vàng", gold >= cost,
+        cardAction(pot, "Nâng cấp chậu · " + cost + " vàng", gold >= cost, "garden_icon_coin",
             () -> send(command("upgrade-pot", slot)));
       }
     }
@@ -725,7 +721,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
       seed.setBackground(hudRipple(raisedButton(WOOD)));
       seed.setAlpha(available ? 1f : .55f);
       seed.setContentDescription("Gieo " + name + ", còn " + item.quantity + " hạt");
-      seed.addView(image(cropThumbnails.get(cropId)), new LinearLayout.LayoutParams(dp(30), dp(30)));
+      seed.addView(image(itemArt(item.id)), new LinearLayout.LayoutParams(dp(30), dp(30)));
       TextView title = text(name, 13, true);
       title.setPadding(dp(5), 0, dp(6), 0);
       seed.addView(title);
@@ -859,10 +855,19 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     for (GardenModels.Order order : snapshot.orders) {
       LinearLayout card = visualCard("", order.name, artId("garden_icon_orders"));
       for (GardenModels.OrderItem item : order.items) {
+        LinearLayout line = new LinearLayout(this);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(0, dp(2), 0, dp(2));
+        Bitmap thumbnail = itemArt(item.itemId);
+        if (thumbnail != null) {
+          LinearLayout.LayoutParams iconParams = new LinearLayout.LayoutParams(dp(24), dp(24));
+          iconParams.rightMargin = dp(5);
+          line.addView(image(thumbnail), iconParams);
+        }
         TextView ingredient = text(GardenModels.itemName(item.itemId) + " × " + item.quantity,
             13, false);
-        ingredient.setGravity(Gravity.CENTER);
-        card.addView(ingredient);
+        line.addView(ingredient, new LinearLayout.LayoutParams(0, -2, 1));
+        card.addView(line, new LinearLayout.LayoutParams(-1, -2));
       }
       addCardPill(card, "+" + order.rewardGold + " vàng");
       String label = order.fulfilled ? "Đã giao" : "Giao hàng";
@@ -927,7 +932,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     pedestal.setBackground(halo);
     pedestal.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
     card.addView(pedestal, new LinearLayout.LayoutParams(dp(64), dp(64)));
-    Bitmap thumbnail = thumbnailId != 0 ? art(thumbnailId) : itemArt(itemId);
+    Bitmap thumbnail = thumbnailId != 0 ? loadArt(thumbnailId) : itemArt(itemId);
     View icon = image(thumbnail);
     if (thumbnail == null) {
       int kind = "animal:egg".equals(itemId) ? ItemIconDrawable.EGG
@@ -1391,7 +1396,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
 
     FrameLayout emblem = new FrameLayout(this);
     button.addView(emblem, new LinearLayout.LayoutParams(dp(size), dp(size)));
-    emblem.addView(image(art(asset)), new FrameLayout.LayoutParams(-1, -1));
+    emblem.addView(image(loadArt(asset)), new FrameLayout.LayoutParams(-1, -1));
     if ("garden_icon_orders".equals(asset)) {
       orderCountBadge = hudText("", 11);
       orderCountBadge.setGravity(Gravity.CENTER);
@@ -1424,20 +1429,21 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     return getResources().getIdentifier(name, "drawable", getPackageName());
   }
 
-  private Bitmap art(String name) {
-    return art(artId(name));
+  private Bitmap loadArt(String name) {
+    return loadArt(artId(name));
   }
 
-  private Bitmap art(int id) {
+  private Bitmap loadArt(int id) {
     return id == 0 ? null : uiArt.computeIfAbsent(id, key -> BitmapFactory.decodeResource(getResources(), key));
   }
 
   private Bitmap itemArt(String itemId) {
-    if ("gold".equals(itemId)) return art("garden_icon_coin");
+    if ("gold".equals(itemId)) return loadArt("garden_icon_coin");
     if ("animal:egg".equals(itemId) || "product:vegetable_soup".equals(itemId)) return null;
+    if (itemId.startsWith("pot:")) return board.potArt(itemId.substring(4));
     int separator = itemId.indexOf(':');
-    Bitmap crop = cropThumbnails.get(itemId.substring(separator + 1));
-    return crop != null ? crop : art("garden_icon_bag");
+    Bitmap crop = board.cropArt(itemId.substring(separator + 1));
+    return crop != null ? crop : loadArt("garden_icon_bag");
   }
 
   private ImageView image(Bitmap bitmap) {
@@ -1450,7 +1456,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
 
   private void setButtonIcon(Button button, String name, int size) {
     if (name == null) return;
-    Bitmap bitmap = art(name);
+    Bitmap bitmap = loadArt(name);
     if (bitmap == null) return;
     BitmapDrawable icon = new BitmapDrawable(getResources(), bitmap);
     icon.setBounds(0, 0, dp(size), dp(size));
