@@ -288,7 +288,7 @@ test('only authenticated owner sockets receive a garden-updated event per commit
   assert.deepEqual(first.events, expected);
   assert.deepEqual(second.events, expected);
   assert.deepEqual(unrelated.events, []);
-  const outbox = app.db.prepare('SELECT event_json FROM garden_outbox ORDER BY rowid').all();
+  const outbox = app.db.prepare("SELECT event_json FROM garden_outbox WHERE kind='garden-updated' ORDER BY rowid").all();
   assert.deepEqual(outbox.map(row => JSON.parse(row.event_json)), expected);
 });
 
@@ -357,7 +357,19 @@ test('SQLite upgrades a Phase 0 database and preserves its active crop and saved
       UNIQUE (actor_id, game_id, request_id)
     ) STRICT;
   `);
+  app.db.exec(`
+    CREATE TABLE garden_outbox (
+      actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      game_id TEXT NOT NULL, version INTEGER NOT NULL, event_json TEXT NOT NULL,
+      created_at_ms INTEGER NOT NULL, published_at_ms INTEGER,
+      PRIMARY KEY (actor_id, game_id, version)
+    ) STRICT;
+    CREATE INDEX garden_outbox_pending ON garden_outbox (created_at_ms)
+      WHERE published_at_ms IS NULL;
+  `);
   const key = [owner.id, 'sky-garden'];
+  const revision = { type: 'garden-updated', gameId: 'sky-garden', ownerId: owner.id, revision: 1 };
+  app.db.prepare('INSERT INTO garden_outbox VALUES (?, ?, 1, ?, ?, NULL)').run(...key, JSON.stringify(revision), startMs);
   const action = { action: 'plant', cropId: 'cloudberry', slotId: 1 };
   const job = { jobId: 'legacy', cropId: 'cloudberry', plantedAtMs: startMs, readyAtMs: startMs + 90_000, wateredAtMs: null };
   const previous = {
@@ -373,6 +385,12 @@ test('SQLite upgrades a Phase 0 database and preserves its active crop and saved
 
   const state = await sky.me();
   assert.equal(state.revision, 1);
+  assert.deepEqual(state.privacy, { allowFriendVisit: true, allowFriendHelpHarvest: true, gardenPushEnabled: true });
+  const outbox = app.db.prepare('SELECT dedupe_key, kind, event_json, due_at_ms FROM garden_outbox ORDER BY rowid').all();
+  assert.deepEqual(outbox.map(row => ({ ...row, event_json: JSON.parse(row.event_json) })), [
+    { dedupe_key: 'revision:1', kind: 'garden-updated', event_json: revision, due_at_ms: null },
+    { dedupe_key: 'crop:legacy:' + job.readyAtMs, kind: 'crop_ready', event_json: { type: 'crop_ready', jobId: 'legacy' }, due_at_ms: job.readyAtMs }
+  ]);
   assert.equal(slot(state, 1).pot.quality, 'terracotta');
   assert.deepEqual(slot(state, 1).job, { ...job, kind: 'crop', hasBug: false, bugCaught: false });
   assert.deepEqual(await sky.act(action.action, job.jobId, { cropId: action.cropId, slotId: action.slotId }), previous);

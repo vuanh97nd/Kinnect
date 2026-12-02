@@ -141,7 +141,9 @@ for (const { gameId, flag, cropId, growMs, gold } of modes) {
       { itemId: 'crop:' + cropId, quantity: 1 }, { itemId: 'gold', quantity: gold }, { itemId: 'seed:' + cropId, quantity: 1 }
     ]);
     assert.equal(app.db.prepare("SELECT COUNT(*) AS count FROM garden_ledger WHERE item_id='gold'").get().count, 1);
-    assert.equal(app.db.prepare('SELECT COUNT(*) AS count FROM garden_outbox').get().count, 3);
+    assert.equal(app.db.prepare("SELECT COUNT(*) AS count FROM garden_outbox WHERE kind='garden-updated'").get().count, 3);
+    const reminder = app.db.prepare("SELECT due_at_ms FROM garden_outbox WHERE kind='crop_ready'").get();
+    assert.equal(reminder.due_at_ms, startMs + growMs);
     assert.equal(app.db.prepare('SELECT harvested_at_ms AS now FROM garden_jobs').get().now, startMs + growMs);
     const leaderboard = (await app.request(base + '/leaderboard?scope=friends', owner.cookie)).body;
     assert.deepEqual(leaderboard.entries, [{ rank: 1, userId: owner.id, score: 1 }]);

@@ -107,10 +107,47 @@ CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_order_claims (
   PRIMARY KEY (actor_id, game_id, order_id)
 );
 
+
+-- Phase 2 settings preserve access for existing gardens.
+ALTER TABLE kinnect_gardens.garden_profiles
+  ADD COLUMN IF NOT EXISTS allow_friend_visit INTEGER NOT NULL DEFAULT 1 CHECK (allow_friend_visit IN (0, 1)),
+  ADD COLUMN IF NOT EXISTS allow_friend_help_harvest INTEGER NOT NULL DEFAULT 1 CHECK (allow_friend_help_harvest IN (0, 1)),
+  ADD COLUMN IF NOT EXISTS garden_push_enabled INTEGER NOT NULL DEFAULT 1 CHECK (garden_push_enabled IN (0, 1));
+
+DO $
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema='kinnect_gardens' AND table_name='garden_outbox' AND column_name='dedupe_key'
+  ) THEN
+    ALTER TABLE kinnect_gardens.garden_outbox
+      ADD COLUMN dedupe_key TEXT,
+      ADD COLUMN kind TEXT NOT NULL DEFAULT 'garden-updated' CHECK (kind IN ('garden-updated', 'crop_ready', 'friend_helped')),
+      ADD COLUMN due_at_ms BIGINT,
+      ADD COLUMN claim_until_ms BIGINT;
+    UPDATE kinnect_gardens.garden_outbox SET dedupe_key='revision:' || version;
+    ALTER TABLE kinnect_gardens.garden_outbox DROP CONSTRAINT garden_outbox_pkey;
+    ALTER TABLE kinnect_gardens.garden_outbox
+      ALTER COLUMN version DROP NOT NULL,
+      ALTER COLUMN kind DROP DEFAULT,
+      ADD PRIMARY KEY (actor_id, game_id, dedupe_key);
+    DROP INDEX IF EXISTS kinnect_gardens.garden_outbox_pending;
+    INSERT INTO kinnect_gardens.garden_outbox (actor_id, game_id, dedupe_key, kind, due_at_ms, event_json, created_at_ms)
+    SELECT actor_id, game_id, 'crop:' || job_id || ':' || ready_at_ms, 'crop_ready', ready_at_ms,
+      jsonb_build_object('type', 'crop_ready', 'jobId', job_id), planted_at_ms
+    FROM kinnect_gardens.garden_jobs WHERE job_kind='crop' AND harvested_at_ms IS NULL;
+  END IF;
+END $;
+
+CREATE INDEX IF NOT EXISTS garden_ledger_help_day
+  ON kinnect_gardens.garden_ledger (actor_id, created_at_ms) WHERE item_id='help_points';
+
 CREATE UNIQUE INDEX IF NOT EXISTS garden_jobs_active_slot
   ON kinnect_gardens.garden_jobs (actor_id, game_id, slot_id) WHERE harvested_at_ms IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS garden_outbox_revision
+  ON kinnect_gardens.garden_outbox (actor_id, game_id, version) WHERE version IS NOT NULL;
 CREATE INDEX IF NOT EXISTS garden_outbox_pending
-  ON kinnect_gardens.garden_outbox (created_at_ms, actor_id, game_id, version) WHERE published_at_ms IS NULL;
+  ON kinnect_gardens.garden_outbox (due_at_ms, actor_id, game_id) WHERE published_at_ms IS NULL AND due_at_ms IS NOT NULL;
 CREATE INDEX IF NOT EXISTS garden_weekly_scores_rank
   ON kinnect_gardens.garden_weekly_scores (game_id, week_start_ms, score DESC, actor_id);
 

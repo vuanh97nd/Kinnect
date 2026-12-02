@@ -1,13 +1,13 @@
-# Phase 1 · Backend Nông Trại và Khu Vườn Trên Mây
+# Phase 2 · Backend Nông Trại và Khu Vườn Trên Mây
 
-Baseline hợp nhất `ff6d7218`. Hai chế độ có kho, vàng, trạng thái, bảng xếp hạng và cờ phát hành riêng. Phase 1 mở rộng hợp đồng backend trên dữ liệu Phase 0.
+Baseline hợp nhất `ad5d20c4`. Hai chế độ có kho, vàng, trạng thái, bảng xếp hạng và cờ phát hành riêng. Phase 2 bổ sung trợ giúp bạn bè, lời mời Chat, mốc Feed và push.
 
 | Game ID | Tên hiển thị | Cây khởi đầu | Thời gian chín | Thưởng mỗi lần thu |
 | --- | --- | --- | --- | --- |
 | `farm` | Nông Trại | Củ cải (`radish`) | 60 giây | 1 củ cải, 1 hạt củ cải, 5 vàng game |
 | `sky-garden` | Khu Vườn Trên Mây | Quả mây (`cloudberry`) | 90 giây | 1 quả mây, 1 hạt quả mây, 7 vàng game |
 
-Hai hồ sơ đều bắt đầu với hai ô (ID 1 và 2) và một hạt giống tương ứng. Gieo trừ một hạt và tạo một job. Tưới miễn phí một lần cho mỗi job, là điều kiện thu hoạch và giữ nguyên mốc chín. Máy chủ chỉ cho thu khi đã tưới và `now >= ready_at_ms`. Thu xong giải phóng ô, cộng một hạt cùng loại, nông sản, vàng game và một điểm tuần. Cây giữ nguyên tiến độ qua lần đóng ứng dụng và qua lần khởi động lại máy chủ. Máy chủ kiểm tra thời gian lúc đọc hoặc xử lý lệnh.
+Hai hồ sơ đều bắt đầu với hai ô (ID 1 và 2) và một hạt giống tương ứng. Gieo trừ một hạt và tạo một job. Tưới miễn phí một lần cho mỗi job và là điều kiện thu hoạch. Chủ vườn tự tưới thì giữ nguyên mốc chín. Máy chủ chỉ cho thu khi đã tưới và `now >= ready_at_ms`. Thu xong giải phóng ô, cộng một hạt cùng loại, nông sản, vàng game và một điểm tuần. Cây giữ nguyên tiến độ qua lần đóng ứng dụng và qua lần khởi động lại máy chủ. Máy chủ kiểm tra thời gian lúc đọc hoặc xử lý lệnh.
 
 ## Ranh giới kinh tế
 
@@ -17,21 +17,21 @@ Phase 1 dùng vàng game để mua hạt Nông Trại, mở tầng mây và nân
 
 ## Dữ liệu và giao dịch
 
-SQLite dùng các bảng `garden_*` trong cơ sở dữ liệu của tiến trình Node, khởi tạo lười ở lần truy cập chế độ đã bật đầu tiên. Postgres dùng schema riêng `kinnect_gardens`, với khóa ngoại tới `kinnect_core.users`. Hai hệ thống cascade theo tài khoản để xóa dữ liệu cùng hồ sơ Kinnect. SQLite lưu số nguyên và JSON dạng TEXT trong bảng STRICT. Postgres dùng BIGINT cho thời gian, số lượng, điểm và phiên bản, INTEGER cho ID ô và trạng thái HTTP, JSONB cho payload sự kiện và phản hồi lưu.
+SQLite dùng các bảng `garden_*` trong cơ sở dữ liệu của tiến trình Node, khởi tạo khi có truy cập đầu tiên hoặc khi worker push chạy với ít nhất một chế độ đã bật. Postgres dùng schema riêng `kinnect_gardens`, với khóa ngoại tới `kinnect_core.users`. Hai hệ thống cascade theo tài khoản để xóa dữ liệu cùng hồ sơ Kinnect. SQLite lưu số nguyên và JSON dạng TEXT trong bảng STRICT. Postgres dùng BIGINT cho thời gian, số lượng, điểm và phiên bản, INTEGER cho ID ô và trạng thái HTTP, JSONB cho payload sự kiện và phản hồi lưu.
 
 | Bảng | Khóa và dữ liệu chính |
 | --- | --- |
-| `garden_profiles` | PK `(actor_id, game_id)`. Phiên bản tăng một mỗi lần lệnh đổi vườn thành công. |
+| `garden_profiles` | PK `(actor_id, game_id)`. Phiên bản tăng khi lệnh đổi vườn thành công. Lưu quyền thăm, quyền thu hộ và tùy chọn push cho từng chế độ. |
 | `garden_inventory` | PK `(actor_id, game_id, item_id)`. `CHECK (quantity >= 0)` và lệnh trừ có điều kiện. |
 | `garden_slots` | PK `(actor_id, game_id, slot_id)`. `job_id` là job đang chiếm ô hoặc NULL. `pot_level` lưu cấp chậu. |
 | `garden_jobs` | PK `(actor_id, game_id, job_id)`. Lưu loại job (`crop`, `animal`, `craft`), vật phẩm, ô, trạng thái bọ và các mốc UTC. Chỉ mục unique có điều kiện giới hạn một job chưa thu trên mỗi ô. |
 | `garden_order_claims` | PK `(actor_id, game_id, order_id)`. Mỗi chủ vườn chỉ giao mỗi đơn NPC một lần. |
 | `garden_commands` | UNIQUE `(actor_id, game_id, request_id)`. SHA-256 payload, trạng thái HTTP, JSON phản hồi và thời gian xử lý. |
-| `garden_ledger` | PK `(actor_id, game_id, request_id, item_id)`. Mỗi dòng là số lượng tăng/giảm của một vật phẩm do lệnh. Hạt cấp khi tạo hồ sơ là số dư đầu kỳ. |
-| `garden_outbox` | PK `(actor_id, game_id, version)`. JSON sự kiện và dấu thời gian phát nullable, chỉ mục sự kiện chờ phát. |
+| `garden_ledger` | PK `(actor_id, game_id, request_id, item_id)`. Lưu biến động kho và điểm trợ giúp. Bản ghi `help_points` dùng khóa gắn với chủ vườn và job để chống cộng điểm lặp. |
+| `garden_outbox` | PK `(actor_id, game_id, dedupe_key)`. Lưu loại, payload, `due_at_ms`, thời hạn nhận xử lý và thời gian kết thúc xử lý. |
 | `garden_weekly_scores` | PK `(actor_id, game_id, week_start_ms)`. Chỉ mục theo game, tuần, điểm giảm dần và tài khoản. |
 
-SQLite dùng `BEGIN IMMEDIATE` và thực thi đồng bộ trên kết nối hiện có. Postgres dùng một kết nối dành riêng cho giao dịch READ COMMITTED, khóa hàng hồ sơ bằng `SELECT … FOR UPDATE` và lấy giờ UTC bằng `clock_timestamp()` sau khi có khóa. SQLite dùng đồng hồ của tiến trình Node. `serverNowMs` và mọi mốc thời gian đều là số mili giây Unix UTC. Job, kho, lượt giao đơn, ledger, điểm, phiên bản, outbox và phản hồi idempotency cùng commit hoặc cùng rollback. Phạm vi khóa của Postgres là một người chơi trong một chế độ. Hai lệnh thu cùng job chỉ có một lệnh đổi trạng thái và cấp thưởng. Khi nâng từ Phase 0, ô chậu mặc định là đất nung và cây đang trồng giữ nguyên thời gian chín. Farm tạo thêm hai ô chuồng và máy khi chủ vườn truy cập. Các phản hồi idempotency cũ được giữ nguyên.
+SQLite dùng `BEGIN IMMEDIATE` và thực thi đồng bộ trên kết nối hiện có. Postgres dùng một kết nối dành riêng cho giao dịch READ COMMITTED, khóa hàng hồ sơ bằng `SELECT … FOR UPDATE` và lấy giờ UTC bằng `clock_timestamp()` sau khi có khóa. SQLite dùng đồng hồ của tiến trình Node. `serverNowMs` và mọi mốc thời gian đều là số mili giây Unix UTC. Job, kho, lượt giao đơn, ledger, điểm, phiên bản, outbox và phản hồi idempotency cùng commit hoặc cùng rollback. Lệnh trợ giúp khóa hai tài khoản theo thứ tự ID để tuần tự hóa giới hạn ngày qua cả hai chế độ, rồi khóa hồ sơ vườn trước khi sửa. Hai lệnh thu cùng job chỉ có một lệnh đổi trạng thái và cấp thưởng. Khi nâng từ Phase 0, ô chậu mặc định là đất nung và cây đang trồng giữ nguyên thời gian chín. Farm tạo thêm hai ô chuồng và máy khi chủ vườn truy cập. Các phản hồi idempotency cũ được giữ nguyên.
 
 Schema Postgres dành cho backend. Migration thu hồi quyền của PUBLIC và các vai trò Data API phổ biến nếu có, bật RLS và cấp quyền chạy cho vai trò backend `kinnect_api` nếu vai trò này đã được tạo. Giữ `kinnect_gardens` ngoài danh sách schema được công khai qua PostgREST/Supabase. Áp migration sau các bảng Kinnect Core, với tài khoản migration có quyền tạo schema và tham chiếu `kinnect_core.users`.
 
@@ -41,13 +41,15 @@ Tiền tố `/api/games/gardens/:gameId`. Mọi endpoint yêu cầu phiên Kinne
 
 | Endpoint | Hợp đồng |
 | --- | --- |
-| `GET /me` | Khởi tạo nếu cần, trả `{gameId, version, revision, serverNowMs, slots, inventory}` cùng trường mở rộng theo chế độ. `revision` bằng `version`. Mỗi ô có `{slotId, job}`, với `job` là null hoặc `{jobId, kind, cropId, plantedAtMs, readyAtMs, wateredAtMs}`. Mỗi dòng kho là `{itemId, quantity}`. |
-| `GET /friends/:userId` | Trả `{gameId, userId, version, revision, serverNowMs, slots}` cho vườn đã khởi tạo của bạn đã chấp nhận kết bạn. Trả 404 nếu thiếu vườn, tài khoản bị đình chỉ, chưa là bạn hoặc có chặn theo một trong hai hướng. |
+| `GET /me` | Khởi tạo nếu cần, trả `{gameId, version, revision, serverNowMs, slots, inventory, privacy, assistance}` cùng trường mở rộng theo chế độ. `revision` bằng `version`. Mỗi ô có `{slotId, job}`, với `job` là null hoặc `{jobId, kind, cropId, plantedAtMs, readyAtMs, wateredAtMs}`. Mỗi dòng kho là `{itemId, quantity}`. |
+| `GET /friends/:userId` | Trả `{gameId, userId, version, revision, serverNowMs, slots, allowFriendHelpHarvest}` cho vườn đã khởi tạo của bạn đã chấp nhận kết bạn. Trả 404 nếu thiếu vườn, tài khoản bị đình chỉ, chưa là bạn, có chặn theo một trong hai hướng hoặc chủ vườn tắt quyền thăm. |
 | `GET /leaderboard?scope=friends` | Phạm vi mặc định là `friends`. Trả `{gameId, scope, serverNowMs, weekStartMs, entries}`. Tối đa 50 người có điểm trong tuần gồm bản thân và bạn đủ điều kiện, xếp theo điểm giảm dần rồi ID tài khoản. Mỗi dòng là `{rank, userId, score}`. Tuần bắt đầu thứ Hai 00:00 UTC. |
 | `POST /actions` | Đọc lệnh theo cấu trúc bên dưới. Thành công trả 200 và cùng dạng trạng thái như `GET /me`. |
-| `POST /friends/:userId/visit` | Gửi `{}`. Cùng quyền và kết quả với `GET /friends/:userId`, thêm `visited: true`. Chuyến thăm chỉ xem, chưa phát thưởng, ghi lịch sử hay gửi thông báo. |
+| `POST /friends/:userId/visit` | Gửi `{}`. Cùng quyền và kết quả với `GET /friends/:userId`, thêm `visited: true`. Chuyến thăm chỉ xem. Thao tác giúp thành công mới cộng điểm và xếp lịch push. |
+| `POST /invite` | Gửi đúng một trong `{targetUserId}` hoặc `{groupId}`. Thành công trả 201 với `{messageId, deepLink}`. |
+| `POST /share` | Gửi `{milestoneId}`. Thành công trả 201 với `{id, milestoneId}`, trong đó `id` là ID bài viết. |
 
-Lệnh nhận đúng các trường dành cho hành động. Máy chủ từ chối trường thừa, bao gồm thời gian client, ID chủ vườn hay số phần thưởng.
+Lệnh nhận đúng các trường dành cho hành động. Máy chủ từ chối trường thừa, bao gồm thời gian client và số phần thưởng. Chỉ lệnh trợ giúp nhận `targetUserId`.
 
 ```json
 {"requestId":"p-001","action":"plant","slotId":1,"cropId":"radish"}
@@ -55,7 +57,7 @@ Lệnh nhận đúng các trường dành cho hành động. Máy chủ từ ch�
 {"requestId":"h-001","action":"harvest","slotId":1,"jobId":"p-001"}
 ```
 
-`requestId` dài 1–96 ký tự ASCII thuộc `[A-Za-z0-9_-]`. Job nhận ID của lệnh bắt đầu. Lệnh tưới, bắt bọ hoặc thu dùng ID đó để gắn với đúng job. Hash SHA-256 lấy từ JSON chuẩn hóa thứ tự khóa của payload, bỏ `requestId` vì trường này đã nằm trong khóa lưu lệnh. Retry cùng nội dung trả nguyên trạng thái HTTP và nội dung đã lưu, kể cả lỗi nghiệp vụ và mốc `serverNowMs` cũ. Trùng ID với payload khác trả 409 `GARDEN_REQUEST_CONFLICT`. Client dùng ID mới cho lần thử có chủ ý sau 409 `GARDEN_NOT_READY`.
+`requestId` dài 1–96 ký tự ASCII thuộc `[A-Za-z0-9_-]`. Job nhận ID của lệnh bắt đầu. Lệnh tưới, bắt bọ hoặc thu dùng ID đó để gắn với đúng job. Hash SHA-256 lấy từ JSON chuẩn hóa thứ tự khóa của payload, bỏ `requestId` vì trường này đã nằm trong khóa lưu lệnh. Retry cùng nội dung trả nguyên trạng thái HTTP và nội dung đã lưu, kể cả lỗi nghiệp vụ và mốc `serverNowMs` cũ. Trùng ID với payload khác trả 409 `GARDEN_REQUEST_CONFLICT`. Client dùng ID mới cho lần thử có chủ ý sau 409 `GARDEN_NOT_READY`. Lệnh trợ giúp kiểm tra lại quyền trước khi đọc kết quả retry.
 
 Lỗi vườn dùng `{code, error}` và có thể thêm `serverNowMs` hoặc `readyAtMs`. Phản hồi gồm 400 cho yêu cầu sai định dạng, 401 cho phiên thiếu hoặc hết hạn, 404 cho game không tồn tại/game tắt/vườn bạn không truy cập được, 405 cho sai phương thức, 409 cho xung đột nghiệp vụ (chưa chín, chưa tưới, hết hạt, ô bận, job đã đổi hoặc trùng ID khác payload).
 
@@ -92,9 +94,32 @@ Mỗi chậu áp dụng hiệu ứng của cấp hiện tại. Mỗi cây mới 
 
 Tên hành động có dấu gạch dưới hoặc dấu gạch ngang đều hợp lệ, chẳng hạn `fulfill_order` và `fulfill-order`. Khi retry, gửi đúng payload ban đầu để giữ nguyên hash của lệnh.
 
-## WebSocket và cờ phát hành
+## Trợ giúp, quyền riêng tư và điểm
 
-Sau commit, Node gửi `{"type":"garden-updated","gameId":"farm","ownerId":"user-123","revision":3}` tới mọi WebSocket đang mở và xác thực của chủ vườn. Retry đã lưu và lệnh thất bại không phát sự kiện. Client lấy lại `GET /me` khi kết nối lại hoặc thấy revision mới. Node ghi outbox trong giao dịch và gửi trực tiếp từ tiến trình xử lý lệnh. Phát lại outbox và gửi sự kiện giữa nhiều máy chủ nằm ngoài Phase 1.
+| Hành động | Trường ngoài `requestId` và `action` | Kết quả |
+| --- | --- | --- |
+| `water_friend` | `targetUserId`, `slotId`, `jobId` | Tưới một lần và giảm 20% số mili giây còn lại tới mốc chín, làm tròn xuống phần giảm. |
+| `catch_bug_friend` | `targetUserId`, `slotId`, `jobId` | Bắt bọ trên cây có bọ ở Khu Vườn Trên Mây. Hiệu ứng sản lượng thuộc chủ vườn. |
+| `harvest_friend` | `targetUserId`, `slotId`, `jobId` | Thu cây đã tưới và đã chín. Chủ vườn nhận toàn bộ phần thưởng của vụ thu. |
+| `update_privacy` | Một hoặc nhiều giá trị boolean gồm `allowFriendVisit`, `allowFriendHelpHarvest`, `gardenPushEnabled` | Cập nhật cài đặt của chính mình cho game đang chọn. Mặc định cả ba bật. |
+
+Client web hiện tại có thể gửi `water` hoặc `harvest` kèm `targetUserId`. Một người chỉ được giúp mỗi job của một chủ vườn một lần, kể cả đổi loại trợ giúp hoặc gửi `requestId` mới. Mỗi lần thành công cộng 1 điểm trợ giúp và 1 điểm tuần cho người giúp. Giới hạn là 5 điểm mỗi ngày UTC dùng chung hai chế độ. Từ chối trùng job bằng 409 `GARDEN_HELP_ALREADY_RECORDED` và hết lượt bằng 429 `GARDEN_HELP_DAILY_LIMIT`. Phản hồi trạng thái có `privacy` và `assistance: {points, todayPoints, dailyLimit}`. `points` là tổng trong game, `todayPoints` là tổng ngày trên cả hai game.
+
+Bảng xếp hạng lọc những người bạn có vườn cho phép ghé. Tắt quyền thu hộ trả 403 `GARDEN_FRIEND_HARVEST_DISABLED` khi người khác thu hộ. Tắt quyền thăm chặn cả đọc và trợ giúp.
+
+## Chat và Feed
+
+Lời mời trực tiếp yêu cầu quan hệ bạn bè đã chấp nhận, kiểm tra chặn hai chiều và quyền nhận DM. Lời mời nhóm yêu cầu người gửi còn là thành viên và có thành viên đang hoạt động, không chặn nhau với người gửi. Lời mời lưu dưới dạng tin nhắn Chat và phát thông báo theo cơ chế Chat hiện có. Link `/games/:gameId?visit=:userId` dùng cùng kiểm tra và JSON như lượt đọc vườn bạn bè. Thành viên nhóm vẫn cần kết bạn với chủ vườn để mở vườn qua link. Mỗi lần mở link kiểm tra lại trạng thái chặn, kết bạn và quyền thăm tại thời điểm đó.
+
+Chia sẻ dùng nội dung do server tạo và ghi vào mục cộng đồng của Feed. Server kiểm tra mốc của chính tài khoản trong game tương ứng. `first_harvest` cần một job cây đã thu, `first_help` cần điểm trợ giúp trong ledger, `first_order` cần đơn Nông Trại đã giao, và `sky_tier_2` cần đã mở ô tầng 2. Mốc không hợp lệ trả 400. Mốc chưa đạt trả 403 `GARDEN_MILESTONE_NOT_ACHIEVED`.
+
+## WebSocket, push và cờ phát hành
+
+Sau commit, Node gửi `{"type":"garden-updated","gameId":"farm","ownerId":"user-123","revision":3}` tới các WebSocket đang mở và xác thực của chủ vườn. Khi giúp thành công, cả chủ vườn lẫn người giúp nhận revision mới của hồ sơ mình. Retry đã lưu và lệnh thất bại không phát sự kiện. Client lấy lại `GET /me` khi kết nối lại hoặc thấy revision mới.
+
+`crop_ready` đến hạn đúng `ready_at_ms`. Khi bạn tưới đổi hạn, server ghi một sự kiện theo giờ mới. `friend_helped` đến hạn ngay khi ghi nhận lần giúp thành công. Worker Node chạy mỗi 15 giây và gom các sự kiện hợp lệ đến hạn thành một push cho mỗi tài khoản và game qua APNs/FCM. Trước khi gửi, worker kiểm tra tài khoản hoạt động và `gardenPushEnabled`, đối chiếu job còn trong ô và đúng mốc chín, kiểm tra lại quan hệ và quyền vườn cho sự kiện trợ giúp. Bản ghi không còn hợp lệ được kết thúc ngay. Lỗi gửi tạm thời được thử lại sau thời hạn nhận xử lý 60 giây.
+
+Nâng cấp SQLite/Postgres giữ nguyên revision đã lưu và tạo nhắc chín cho các cây đang trồng. WebSocket cập nhật trạng thái theo tiến trình Node đã commit lệnh.
 
 | Biến môi trường | Chế độ |
 | --- | --- |

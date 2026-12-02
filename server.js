@@ -25,6 +25,7 @@ import { mkdirSync, createReadStream, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { openSocial } from "./lib/social.js";
 import { createNodeGardenRoute } from "./lib/games/gardens/node-route.js";
+import { games as gardenGames } from "./lib/games/gardens/catalog.js";
 import { loadMailEnv, mailConfigured, smtpConfigured, sendMail } from "./lib/mailer.js";
 import { readFile, readdir, stat, writeFile, unlink } from "node:fs/promises";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -33,7 +34,7 @@ import { randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { fileURLToPath } from "node:url";
 
-export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSender, emailReady, allowEmailDelivery = false, allowBrowserApp = false, storeVerifier, appleStoreVerifier, appleKeyResolver, storeEnv, liveEnv, clock, gardenEnv = process.env, gardenClock, mediaCompression, internalSecret, apkDirectory = fileURLToPath(new URL("./dist/", import.meta.url)) } = {}) {
+export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSender, emailReady, allowEmailDelivery = false, allowBrowserApp = false, storeVerifier, appleStoreVerifier, appleKeyResolver, storeEnv, liveEnv, clock, gardenEnv = process.env, gardenClock, gardenPushSender, mediaCompression, internalSecret, apkDirectory = fileURLToPath(new URL("./dist/", import.meta.url)) } = {}) {
   if (dbPath !== ":memory:" && !process.env.NODE_TEST_CONTEXT) loadMailEnv(".env");
   loadMailEnv();
   loadMailEnv("oauth.env");
@@ -181,7 +182,15 @@ export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSend
       }
       if (adminCloud && await adminCloud.handle(req, res)) return;
 
-      const path = new URL(req.url, "http://localhost").pathname;
+      const requestUrl = new URL(req.url, "http://localhost");
+      const gardenLink = /^\/games\/(farm|sky-garden)$/.exec(requestUrl.pathname);
+      let path = requestUrl.pathname;
+      if (gardenLink && req.method === "GET") {
+        const visits = requestUrl.searchParams.getAll("visit");
+        const suffix = visits.length === 0 ? "me"
+          : visits.length === 1 && /^[A-Za-z0-9_-]{1,96}$/.test(visits[0]) ? "friends/" + visits[0] : "invalid";
+        path = "/api/games/gardens/" + gardenLink[1] + "/" + suffix;
+      }
       if (path === "/internal/admin/invalidate-auth" && req.method === "POST") {
         const remote = String(req.socket?.remoteAddress || "");
         const isLoopback = remote === "127.0.0.1" || remote === "::1" || remote === "::ffff:127.0.0.1";
@@ -861,9 +870,36 @@ export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSend
   const send = (ws, data) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
   };
+  const browserPush = createWebPush({ social, fetchImpl: fetchImpl || fetch });
+  const applePush = createApplePush({ social });
+  const firebasePush = createFirebasePush({ social, fetchImpl: fetchImpl || fetch });
   gardenRoute = createNodeGardenRoute(social.db, {
     env: gardenEnv,
     clock: gardenClock,
+    authenticate: req => social.authenticate(req)?.id,
+    sendPush: gardenPushSender ?? (async (userId, { gameId, counts, url }) => {
+      const title = gardenGames.get(gameId).name;
+      const body = [
+        counts.crop_ready ? `${counts.crop_ready} cây đã chín` : "",
+        counts.friend_helped ? `Bạn bè đã giúp vườn ${counts.friend_helped} lần` : ""
+      ].filter(Boolean).join(". ") + ".";
+      const data = { type: "garden-updates", gameId, url };
+      const [apple, firebase] = await Promise.all([
+        applePush.deliver(userId, "apns", { aps: { alert: { title, body }, sound: "default" }, ...data }, { ttl: 300 }),
+        firebasePush.deliver(userId, { title, body, data, highPriority: true, ttlSeconds: 300 })
+      ]);
+      if (apple.some(result => result?.status === 429 || result?.status >= 500) ||
+          firebase.some(result => result.error || result.status === 429 || result.status >= 500)) {
+        throw new Error("Temporary garden push delivery failure");
+      }
+    }),
+    notifyInvite({ notifications, conversationUsers }) {
+      for (const { userId, id } of notifications) {
+        notifyNotifications(userId);
+        pushNotification(userId, id);
+      }
+      notifyCallMessage(conversationUsers);
+    },
     notify(event) {
       for (const client of wss.clients) {
         if (client.userId !== event.ownerId || client.readyState !== WebSocket.OPEN) continue;
@@ -876,9 +912,11 @@ export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSend
   notifyAIStream = ({ userId, ...event }) => {
     for (const client of wss.clients) if (client.userId === userId && social.authenticate(client.authRequest)) send(client, { type: 'ai-stream', ...event });
   };
-  const browserPush = createWebPush({ social, fetchImpl: fetchImpl || fetch });
-  const applePush = createApplePush({ social });
-  const firebasePush = createFirebasePush({ social, fetchImpl: fetchImpl || fetch });
+  const gardenOutboxTimer = setInterval(() => {
+    Promise.resolve().then(() => gardenRoute.flushOutbox()).catch(err => console.warn("[garden-push]", err.message));
+  }, 15_000);
+  gardenOutboxTimer.unref();
+  server.once("close", () => clearInterval(gardenOutboxTimer));
   const webPush = {
     ...browserPush,
     has: id => browserPush.has(id) || applePush.hasVoip(id) || firebasePush.has(id),
@@ -1237,7 +1275,7 @@ export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSend
     ws.on("close", () => { typing.disconnect(ws); calls.disconnect(ws); groupCalls.disconnect(ws); leave(ws); });
   });
   server.once('close', () => { adminConsole.close?.(); adminCloud?.close(); void supabaseSecondarySync?.stop?.(); });
-  return { server, wss, rooms, social };
+  return { server, wss, rooms, social, flushGardenOutbox: gardenRoute.flushOutbox };
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   process.on('uncaughtException', (err) => {

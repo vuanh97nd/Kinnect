@@ -4,6 +4,9 @@ CREATE TABLE IF NOT EXISTS garden_profiles (
   game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
   version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
   created_at_ms INTEGER NOT NULL,
+  allow_friend_visit INTEGER NOT NULL DEFAULT 1 CHECK (allow_friend_visit IN (0, 1)),
+  allow_friend_help_harvest INTEGER NOT NULL DEFAULT 1 CHECK (allow_friend_help_harvest IN (0, 1)),
+  garden_push_enabled INTEGER NOT NULL DEFAULT 1 CHECK (garden_push_enabled IN (0, 1)),
   PRIMARY KEY (actor_id, game_id)
 ) STRICT;
 
@@ -76,11 +79,15 @@ CREATE TABLE IF NOT EXISTS garden_ledger (
 CREATE TABLE IF NOT EXISTS garden_outbox (
   actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
-  version INTEGER NOT NULL,
+  version INTEGER,
+  dedupe_key TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('garden-updated', 'crop_ready', 'friend_helped')),
+  due_at_ms INTEGER,
   event_json TEXT NOT NULL,
   created_at_ms INTEGER NOT NULL,
   published_at_ms INTEGER,
-  PRIMARY KEY (actor_id, game_id, version)
+  claim_until_ms INTEGER,
+  PRIMARY KEY (actor_id, game_id, dedupe_key)
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS garden_weekly_scores (
@@ -93,7 +100,11 @@ CREATE TABLE IF NOT EXISTS garden_weekly_scores (
 
 CREATE UNIQUE INDEX IF NOT EXISTS garden_jobs_active_slot
   ON garden_jobs (actor_id, game_id, slot_id) WHERE harvested_at_ms IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS garden_outbox_revision
+  ON garden_outbox (actor_id, game_id, version) WHERE version IS NOT NULL;
 CREATE INDEX IF NOT EXISTS garden_outbox_pending
-  ON garden_outbox (created_at_ms, actor_id, game_id, version) WHERE published_at_ms IS NULL;
+  ON garden_outbox (due_at_ms, actor_id, game_id) WHERE published_at_ms IS NULL AND due_at_ms IS NOT NULL;
+CREATE INDEX IF NOT EXISTS garden_ledger_help_day
+  ON garden_ledger (actor_id, created_at_ms) WHERE item_id='help_points';
 CREATE INDEX IF NOT EXISTS garden_weekly_scores_rank
   ON garden_weekly_scores (game_id, week_start_ms, score DESC, actor_id);
