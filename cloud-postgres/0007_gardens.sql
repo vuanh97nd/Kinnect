@@ -84,6 +84,29 @@ CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_weekly_scores (
   PRIMARY KEY (actor_id, game_id, week_start_ms)
 );
 
+-- Upgrade existing Phase 0 installations, as well as fresh schemas.
+ALTER TABLE kinnect_gardens.garden_slots
+  ADD COLUMN IF NOT EXISTS pot_level INTEGER NOT NULL DEFAULT 1 CHECK (pot_level BETWEEN 1 AND 3);
+ALTER TABLE kinnect_gardens.garden_jobs
+  ADD COLUMN IF NOT EXISTS job_kind TEXT NOT NULL DEFAULT 'crop' CHECK (job_kind IN ('crop', 'animal', 'craft')),
+  ADD COLUMN IF NOT EXISTS bug_state INTEGER NOT NULL DEFAULT 0 CHECK (bug_state BETWEEN 0 AND 2),
+  DROP CONSTRAINT IF EXISTS garden_jobs_harvested_at_ms_check;
+ALTER TABLE kinnect_gardens.garden_jobs
+  ADD CONSTRAINT garden_jobs_harvested_at_ms_check CHECK (
+    harvested_at_ms IS NULL OR (
+      harvested_at_ms >= ready_at_ms AND
+      (job_kind <> 'crop' OR (watered_at_ms IS NOT NULL AND harvested_at_ms >= watered_at_ms))
+    )
+  );
+
+CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_order_claims (
+  actor_id TEXT NOT NULL REFERENCES kinnect_core.users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id = 'farm'),
+  order_id TEXT NOT NULL,
+  claimed_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (actor_id, game_id, order_id)
+);
+
 CREATE UNIQUE INDEX IF NOT EXISTS garden_jobs_active_slot
   ON kinnect_gardens.garden_jobs (actor_id, game_id, slot_id) WHERE harvested_at_ms IS NULL;
 CREATE INDEX IF NOT EXISTS garden_outbox_pending
@@ -110,7 +133,7 @@ BEGIN
   END IF;
   FOREACH garden_table IN ARRAY ARRAY[
     'garden_profiles', 'garden_inventory', 'garden_slots', 'garden_jobs',
-    'garden_commands', 'garden_ledger', 'garden_outbox', 'garden_weekly_scores'
+    'garden_commands', 'garden_ledger', 'garden_outbox', 'garden_weekly_scores', 'garden_order_claims'
   ] LOOP
     EXECUTE format('ALTER TABLE kinnect_gardens.%I ENABLE ROW LEVEL SECURITY', garden_table);
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kinnect_api') THEN

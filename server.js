@@ -760,6 +760,9 @@ export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSend
         "/v2": ["v2.html", "text/html"],
         "/v2.css": ["v2.css", "text/css"],
         "/v2.js": ["v2.js", "text/javascript"],
+        "/v2-games.js": ["v2-games.js", "text/javascript"],
+        "/v2-gardens.js": ["v2-gardens.js", "text/javascript"],
+        "/v2-gardens.css": ["v2-gardens.css", "text/css"],
         "/v2-icons.js": ["v2-icons.js", "text/javascript"],
         "/v2-auth-wall.js": ["v2-auth-wall.js", "text/javascript"],
         "/v2-commerce.js": ["v2-commerce.js", "text/javascript"],
@@ -861,10 +864,12 @@ export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSend
   gardenRoute = createNodeGardenRoute(social.db, {
     env: gardenEnv,
     clock: gardenClock,
-    notify(userId, event) {
+    notify(event) {
       for (const client of wss.clients) {
-        if (client.userId !== userId || client.readyState !== WebSocket.OPEN) continue;
-        try { if (social.authenticate(client.authRequest)) send(client, event); } catch { /* Client can refetch /me. */ }
+        if (client.userId !== event.ownerId || client.readyState !== WebSocket.OPEN) continue;
+        try {
+          if (social.authenticate(client.authRequest)?.id === event.ownerId) send(client, event);
+        } catch { /* Client can refetch /me. */ }
       }
     }
   });

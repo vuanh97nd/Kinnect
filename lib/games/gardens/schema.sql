@@ -1,4 +1,4 @@
--- SQLite Phase 0. Actor foreign keys follow Kinnect account deletion.
+-- Actor foreign keys follow Kinnect account deletion.
 CREATE TABLE IF NOT EXISTS garden_profiles (
   actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS garden_slots (
   game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
   slot_id INTEGER NOT NULL CHECK (slot_id > 0),
   job_id TEXT,
+  pot_level INTEGER NOT NULL DEFAULT 1 CHECK (pot_level BETWEEN 1 AND 3),
   PRIMARY KEY (actor_id, game_id, slot_id)
 ) STRICT;
 
@@ -28,14 +29,27 @@ CREATE TABLE IF NOT EXISTS garden_jobs (
   game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
   job_id TEXT NOT NULL,
   slot_id INTEGER NOT NULL CHECK (slot_id > 0),
+  job_kind TEXT NOT NULL DEFAULT 'crop' CHECK (job_kind IN ('crop', 'animal', 'craft')),
   crop_id TEXT NOT NULL,
   planted_at_ms INTEGER NOT NULL,
   ready_at_ms INTEGER NOT NULL CHECK (ready_at_ms >= planted_at_ms),
+  bug_state INTEGER NOT NULL DEFAULT 0 CHECK (bug_state BETWEEN 0 AND 2),
   watered_at_ms INTEGER CHECK (watered_at_ms >= planted_at_ms),
   harvested_at_ms INTEGER CHECK (
-    harvested_at_ms IS NULL OR (harvested_at_ms >= ready_at_ms AND watered_at_ms IS NOT NULL AND harvested_at_ms >= watered_at_ms)
+    harvested_at_ms IS NULL OR (
+      harvested_at_ms >= ready_at_ms AND
+      (job_kind <> 'crop' OR (watered_at_ms IS NOT NULL AND harvested_at_ms >= watered_at_ms))
+    )
   ),
   PRIMARY KEY (actor_id, game_id, job_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS garden_order_claims (
+  actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id = 'farm'),
+  order_id TEXT NOT NULL,
+  claimed_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (actor_id, game_id, order_id)
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS garden_commands (

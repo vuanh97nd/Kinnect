@@ -83,10 +83,13 @@ for (const { gameId, flag, cropId, growMs, gold } of modes) {
       return { status, body };
     };
     const me = () => app.request(base + '/me', owner.cookie);
-    assert.deepEqual((await me()).body, {
-      gameId, version: 0, serverNowMs: now, slots: [{ slotId: 1, job: null }, { slotId: 2, job: null }],
-      inventory: [{ itemId: 'seed:' + cropId, quantity: 1 }]
-    });
+    const initial = (await me()).body;
+    assert.equal(initial.gameId, gameId);
+    assert.equal(initial.version, 0);
+    assert.equal(initial.revision, 0);
+    assert.equal(initial.serverNowMs, now);
+    assert.deepEqual(initial.slots.map(({ slotId, job }) => ({ slotId, job })), [{ slotId: 1, job: null }, { slotId: 2, job: null }]);
+    assert.deepEqual(initial.inventory, [{ itemId: 'seed:' + cropId, quantity: 1 }]);
 
     const ws = new WebSocket(app.origin.replace('http:', 'ws:'), { headers: { Cookie: owner.cookie, Origin: app.origin } });
     await once(ws, 'open');
@@ -94,7 +97,7 @@ for (const { gameId, flag, cropId, growMs, gold } of modes) {
     const planted = await action(plant);
     assert.equal(planted.status, 200);
     assert.equal(planted.body.slots[0].job.readyAtMs, startMs + growMs);
-    assert.deepEqual(await event, { type: 'garden-updated', gameId, version: 1, serverNowMs: now });
+    assert.deepEqual(await event, { type: 'garden-updated', gameId, ownerId: owner.id, revision: 1 });
     assert.deepEqual(await action({ cropId, slotId: 1, action: 'plant', requestId: 'plant-1' }), planted);
     assert.equal((await action({ ...plant, slotId: 2 })).body.code, 'GARDEN_REQUEST_CONFLICT');
     assert.equal((await action({ ...plant, slotId: 2, requestId: 'empty' })).body.code, 'GARDEN_INSUFFICIENT_SEED');
@@ -235,7 +238,7 @@ test('Postgres adapter pins transactions, locks profiles, uses DB UTC time and r
       let rows = [];
       if (statement.includes('SELECT version FROM')) rows = [{ version: '0' }];
       if (statement.endsWith('AS now_ms')) rows = [{ now_ms: String(startMs) }];
-      if (statement.includes('SELECT job_id FROM')) rows = [{ job_id: null }];
+      if (statement.includes('SELECT job_id, pot_level FROM')) rows = [{ job_id: null }];
       if (statement.startsWith('UPDATE kinnect_gardens.garden_inventory')) rows = [{ quantity: '0' }];
       if (statement.startsWith('UPDATE kinnect_gardens.garden_profiles')) rows = [{ version: '1' }];
       if (statement.includes('SELECT s.slot_id')) rows = [{ slot_id: 1, job_id: 'postgres-plant', crop_id: 'radish',
@@ -273,11 +276,11 @@ test('Postgres adapter pins transactions, locks profiles, uses DB UTC time and r
   assert.ok(queries.slice(offset).some(x => x.sql.includes('kinnect_core.friendships')));
 });
 
-test('Postgres migration declares all eight private tables and critical uniqueness constraints', () => {
+test('Postgres migration declares all nine private tables and critical uniqueness constraints', () => {
   const migration = readFileSync(new URL('../cloud-postgres/0007_gardens.sql', import.meta.url), 'utf8');
   assert.deepEqual(Array.from(migration.matchAll(/CREATE TABLE IF NOT EXISTS kinnect_gardens\.(\w+)/g), match => match[1]), [
     'garden_profiles', 'garden_inventory', 'garden_slots', 'garden_jobs', 'garden_commands', 'garden_ledger',
-    'garden_outbox', 'garden_weekly_scores'
+    'garden_outbox', 'garden_weekly_scores', 'garden_order_claims'
   ]);
   assert.match(migration, /CHECK \(quantity >= 0\)/);
   assert.match(migration, /UNIQUE \(actor_id, game_id, request_id\)/);
