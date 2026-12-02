@@ -2,12 +2,19 @@ package app.kinnect.live;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewTreeObserver;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,32 +29,48 @@ final class GardenCanvasView extends View {
 
   private static final int FARM_ACCENT = 0xff32644a;
   private static final int SKY_ACCENT = 0xff544487;
-  private static final int WHITE = 0xfffcfdfd;
+  private static final int WHITE = 0xfffffdf9;
   private static final int MUTED = 0xff53596b;
+  private static final int INK = 0xff263441;
   private static final int COLUMNS = 2;
+  private static final int SCENE_HEIGHT = 86;
   private final float density;
   private final int touchSlop;
   private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-  private final RectF shape = new RectF();
+  private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+  private final Path shape = new Path();
+  private final Path leafShape = leafShape();
+  private final Path dropShape = dropShape();
+  private final Rect viewport = new Rect();
+  private final Shader silverGlow = new RadialGradient(0, -11, 43,
+      0xfff9ffff, 0x00e7f6ff, Shader.TileMode.CLAMP);
   private final List<Cell> cells = new ArrayList<>();
   private final List<Tier> tiers = new ArrayList<>();
   private final GardenModels.ServerClock clock;
   private final Listener listener;
-  private final Runnable ticker = this::tick;
+  private final Runnable countdownTicker = this::tick;
+  private final Runnable frameTicker = this::frame;
+  private final ViewTreeObserver.OnScrollChangedListener scrollListener = this::updateAnimation;
+  private final ViewTreeObserver.OnGlobalLayoutListener layoutListener = this::updateAnimation;
+  private Shader farmSky, cloudSky;
   private GardenModels.Snapshot current;
+  private long frameTime = SystemClock.uptimeMillis();
   private float downX, downY;
   private Cell touched;
   private int rows, selectedId, accent = FARM_ACCENT;
-  private boolean sky, active, attached, hasTimers;
+  private boolean sky, active, attached, visible, framePending;
 
   private static final class Cell {
     final GardenModels.Slot slot;
     final RectF bounds = new RectF();
     final String title, name, quality, effect, hydration;
+    final boolean crop, watered, bug;
+    final int potStyle;
     String countdown = "";
     float progress;
     long lastSeconds = -1;
-    int effectEnd, effectNext;
+    int stage, effectEnd, effectNext, effectSecondEnd;
 
     Cell(GardenModels.Slot slot, boolean sky) {
       this.slot = slot;
@@ -55,9 +78,13 @@ final class GardenCanvasView extends View {
       name = slot.displayName();
       quality = slot.pot == null ? "" : slot.pot.qualityLabel;
       effect = slot.pot == null ? "" : slot.pot.effectLabel;
-      hydration = slot.job == null || !slot.isCrop() ? ""
-          : (sky && slot.job.hasBug ? "Có bọ · " : "")
-              + (slot.job.wateredAtMs == null ? "Cần tưới" : "Đã tưới");
+      crop = slot.isCrop();
+      watered = crop && slot.job != null && slot.job.wateredAtMs != null;
+      bug = crop && slot.job != null && slot.job.hasBug;
+      hydration = slot.job == null || !crop ? ""
+          : (bug ? "Có bọ · " : "") + (watered ? "Đã tưới" : "Cần tưới");
+      String material = slot.pot == null ? "" : slot.pot.quality;
+      potStyle = "silver_cloud".equals(material) ? 2 : "ceramic".equals(material) ? 1 : 0;
     }
   }
 
@@ -80,7 +107,10 @@ final class GardenCanvasView extends View {
     this.listener = listener;
     density = getResources().getDisplayMetrics().density;
     touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
-    paint.setTypeface(Typeface.DEFAULT_BOLD);
+    textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+    stroke.setStyle(Paint.Style.STROKE);
+    stroke.setStrokeCap(Paint.Cap.ROUND);
+    stroke.setStrokeJoin(Paint.Join.ROUND);
     setFocusable(true);
     setOnClickListener(view -> listener.onChooseSlot());
     setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
@@ -93,12 +123,12 @@ final class GardenCanvasView extends View {
       return;
     }
     current = snapshot;
+    touched = null;
     sky = snapshot != null && GardenModels.SKY.equals(snapshot.gameId);
     accent = sky ? SKY_ACCENT : FARM_ACCENT;
     cells.clear();
     tiers.clear();
     rows = 0;
-    hasTimers = false;
     if (snapshot == null) {
       setContentDescription(null);
       tick();
@@ -128,7 +158,6 @@ final class GardenCanvasView extends View {
 
   private void addCell(GardenModels.Slot slot) {
     cells.add(new Cell(slot, sky));
-    hasTimers |= slot.job != null;
   }
 
   void select(int id) {
@@ -138,28 +167,74 @@ final class GardenCanvasView extends View {
 
   void setActive(boolean active) {
     this.active = active;
-    if (active && attached) tick();
-    else removeCallbacks(ticker);
+    if (isRunning()) tick();
+    else stopTickers();
   }
 
   @Override protected void onAttachedToWindow() {
     super.onAttachedToWindow();
     attached = true;
-    if (active) tick();
+    getViewTreeObserver().addOnScrollChangedListener(scrollListener);
+    getViewTreeObserver().addOnGlobalLayoutListener(layoutListener);
+    if (isRunning()) tick();
   }
 
   @Override protected void onDetachedFromWindow() {
     attached = false;
     touched = null;
-    removeCallbacks(ticker);
+    getViewTreeObserver().removeOnScrollChangedListener(scrollListener);
+    getViewTreeObserver().removeOnGlobalLayoutListener(layoutListener);
+    stopTickers();
     super.onDetachedFromWindow();
   }
 
+  @Override public void onVisibilityAggregated(boolean isVisible) {
+    super.onVisibilityAggregated(isVisible);
+    visible = isVisible;
+    if (isRunning()) tick();
+    else stopTickers();
+  }
+
+  private boolean isRunning() {
+    return active && attached && visible;
+  }
+
+  private void stopTickers() {
+    removeCallbacks(countdownTicker);
+    stopAnimation();
+  }
+
+  private void stopAnimation() {
+    if (!framePending) return;
+    removeCallbacks(frameTicker);
+    framePending = false;
+  }
+
+  private void updateAnimation() {
+    if (isRunning() && current != null && getLocalVisibleRect(viewport)) {
+      if (!framePending) {
+        framePending = true;
+        postOnAnimation(frameTicker);
+      }
+    } else {
+      stopAnimation();
+    }
+  }
+
+  private void frame() {
+    framePending = false;
+    updateAnimation();
+    if (framePending) {
+      frameTime = SystemClock.uptimeMillis();
+      invalidate();
+    }
+  }
+
   private void tick() {
-    removeCallbacks(ticker);
+    removeCallbacks(countdownTicker);
     long now = clock.nowMs();
     boolean counting = false;
-    for (int i = 0; i < cells.size() && hasTimers; i++) {
+    for (int i = 0; i < cells.size(); i++) {
       Cell cell = cells.get(i);
       GardenModels.Job job = cell.slot.job;
       if (job == null) continue;
@@ -173,12 +248,26 @@ final class GardenCanvasView extends View {
       }
       long duration = job.readyAtMs - job.plantedAtMs;
       cell.progress = duration <= 0 ? 1f : 1f - Math.min(1f, (float) remaining / duration);
+      if (cell.crop) cell.stage = growthStage(now, job.plantedAtMs, job.readyAtMs);
     }
     invalidate();
-    if (active && attached) {
+    if (isRunning()) {
+      // An open slot dialog still needs its countdown when the board is offscreen.
       listener.onTick();
-      if (counting) postDelayed(ticker, 250);
+      if (counting) postDelayed(countdownTicker, 250);
     }
+    updateAnimation();
+  }
+
+  static int growthStage(long now, long plantedAt, long readyAt) {
+    if (now >= readyAt) return 3;
+    if (now <= plantedAt) return 0;
+    long duration = readyAt - plantedAt;
+    long elapsed = now - plantedAt;
+    long third = duration / 3;
+    // Each stage starts at the first whole millisecond at or above its threshold.
+    if (elapsed >= duration - third) return 2;
+    return elapsed >= third + (duration % 3 == 0 ? 0 : 1) ? 1 : 0;
   }
 
   static String timeLabel(long seconds) {
@@ -196,28 +285,34 @@ final class GardenCanvasView extends View {
   }
 
   private float rowHeight() {
-    return dp(sky ? 164 : 132);
+    return dp(sky ? 224 : 176);
   }
 
   @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-    int height = (int) (dp(12 + 48 * tiers.size()) + rowHeight() * Math.max(1, rows));
+    float content = rows == 0 ? dp(42) : rowHeight() * rows;
+    int height = (int) Math.ceil(dp(SCENE_HEIGHT + 16 + 54 * tiers.size()) + content);
     setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), resolveSize(height, heightMeasureSpec));
   }
 
   @Override protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+    farmSky = new LinearGradient(0, 0, 0, dp(SCENE_HEIGHT + 110),
+        0xffffcf86, 0xffdcebb8, Shader.TileMode.CLAMP);
+    cloudSky = new LinearGradient(0, 0, 0, Math.max(dp(320), h),
+        0xff3269b4, 0xff92c4ec, Shader.TileMode.CLAMP);
     layoutBoard(w);
+    updateAnimation();
   }
 
   private void layoutBoard(int width) {
-    float y = dp(8);
+    float y = dp(SCENE_HEIGHT + 8);
     if (!sky) {
       placeCells(width, y, 0, cells.size());
       return;
     }
     for (int i = 0; i < tiers.size(); i++) {
       Tier tier = tiers.get(i);
-      float top = y + tier.row * rowHeight() + dp(48 * i);
-      tier.bounds.set(0, top, width, top + dp(40) + rowCount(tier.count) * rowHeight());
+      float top = y + tier.row * rowHeight() + dp(54 * i);
+      tier.bounds.set(dp(4), top, width - dp(4), top + dp(44) + rowCount(tier.count) * rowHeight());
       placeCells(width, top + dp(40), tier.first, tier.count);
     }
   }
@@ -236,97 +331,507 @@ final class GardenCanvasView extends View {
 
   @Override protected void onDraw(Canvas canvas) {
     super.onDraw(canvas);
-    canvas.drawColor(sky ? 0xffe4eeff : 0xffe5efd9);
-    for (int i = 0; i < tiers.size(); i++) {
-      Tier tier = tiers.get(i);
-      paint.setColor(0xfff1f0ff);
-      canvas.drawRoundRect(tier.bounds, dp(22), dp(22), paint);
-      paint.setColor(WHITE);
-      float cloudX = tier.bounds.right - dp(38);
-      float cloudY = tier.bounds.top + dp(22);
-      canvas.drawCircle(cloudX - dp(10), cloudY, dp(9), paint);
-      canvas.drawCircle(cloudX, cloudY - dp(6), dp(12), paint);
-      canvas.drawCircle(cloudX + dp(12), cloudY, dp(9), paint);
-      label(canvas, tier.title, dp(14), tier.bounds.top + dp(26), 15, accent);
+    paint.setColor(WHITE);
+    paint.setShader(sky ? cloudSky : farmSky);
+    canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
+    paint.setShader(null);
+    drawLandscape(canvas);
+    for (int i = 1; i < tiers.size(); i++) {
+      drawVine(canvas, tiers.get(i - 1), tiers.get(i));
     }
-    if (cells.isEmpty()) label(canvas, "Chưa có chỗ trồng", dp(14), dp(34), 15, accent);
+    for (int i = 0; i < tiers.size(); i++) {
+      drawTier(canvas, tiers.get(i), i);
+    }
+    if (cells.isEmpty()) {
+      round(canvas, dp(8), dp(94), getWidth() - dp(8), dp(129), dp(14), WHITE);
+      label(canvas, "Chưa có chỗ trồng", dp(20), dp(117), 15, accent);
+    }
     for (int i = 0; i < cells.size(); i++) drawCell(canvas, cells.get(i));
+  }
+
+  private void drawLandscape(Canvas canvas) {
+    int save = canvas.save();
+    canvas.scale(density, density);
+    float width = getWidth() / density;
+    float height = getHeight() / density;
+    if (sky) {
+      circle(canvas, width * .77f, 34, 27, 0x35c8f1ff);
+      circle(canvas, width * .77f, 34, 16, 0x99eafdff);
+      driftingCloud(canvas, width, 28, 1, 51000, 17000, 0xccf0faff);
+      driftingCloud(canvas, width, 65, 1.2f, 63000, 43000, 0xffd6efff);
+      for (int i = 0; i < tiers.size(); i++) {
+        float y = tiers.get(i).bounds.bottom / density;
+        driftingCloud(canvas, width, y + 12, .85f, 47000, 9000 * i, 0x99e7f6ff);
+      }
+    } else {
+      circle(canvas, width * .78f, 31, 25, 0x66fff0b3);
+      circle(canvas, width * .78f, 31, 15, 0xfffff5c6);
+      driftingCloud(canvas, width, 27, .72f, 46000, 11000, 0xfffff4dc);
+      driftingCloud(canvas, width, 43, .45f, 59000, 41000, 0xfffff9e9);
+      shape.rewind();
+      shape.moveTo(0, 69);
+      shape.cubicTo(width * .22f, 31, width * .34f, 57, width * .57f, 65);
+      shape.quadTo(width * .84f, 35, width, 64);
+      shape.lineTo(width, height);
+      shape.lineTo(0, height);
+      shape.close();
+      fillPath(canvas, shape, 0xffa9c575);
+      shape.rewind();
+      shape.moveTo(0, 84);
+      shape.cubicTo(width * .28f, 54, width * .44f, 101, width, 75);
+      shape.lineTo(width, height);
+      shape.lineTo(0, height);
+      shape.close();
+      fillPath(canvas, shape, 0xffd3e7a7);
+      drawFence(canvas, width);
+    }
+    canvas.restoreToCount(save);
+  }
+
+  private void driftingCloud(Canvas canvas, float width, float y, float scale, int period,
+      int offset, int color) {
+    float x = -66 + (width + 132) * phase(period, offset);
+    cloud(canvas, x, y, scale, color);
+  }
+
+  private void cloud(Canvas canvas, float x, float y, float scale, int color) {
+    oval(canvas, x - 49 * scale, y - 7 * scale, x + 49 * scale, y + 11 * scale, color);
+    circle(canvas, x - 30 * scale, y - 4 * scale, 12 * scale, color);
+    circle(canvas, x - 9 * scale, y - 10 * scale, 18 * scale, color);
+    circle(canvas, x + 19 * scale, y - 5 * scale, 15 * scale, color);
+  }
+
+  private void drawFence(Canvas canvas, float width) {
+    line(canvas, 0, 79, width, 79, 4, 0xffae784e);
+    line(canvas, 0, 86, width, 86, 3, 0xffbc895d);
+    for (float x = 13; x < width; x += 31) {
+      shape.rewind();
+      shape.moveTo(x - 3, 91);
+      shape.lineTo(x - 3, 74);
+      shape.lineTo(x, 70);
+      shape.lineTo(x + 3, 74);
+      shape.lineTo(x + 3, 91);
+      shape.close();
+      fillPath(canvas, shape, 0xff8c583d);
+      line(canvas, x - 1, 75, x - 1, 88, 1, 0xffd6aa75);
+    }
+  }
+
+  private void drawVine(Canvas canvas, Tier above, Tier below) {
+    int save = canvas.save();
+    canvas.translate(below.bounds.right - dp(24), above.bounds.bottom - dp(11));
+    canvas.scale(density, density);
+    float height = (below.bounds.top - above.bounds.bottom) / density + 24;
+    shape.rewind();
+    shape.moveTo(0, 0);
+    shape.cubicTo(-18, height * .27f, 22, height * .72f, -2, height);
+    stroke.setColor(0xff377e62);
+    stroke.setStrokeWidth(2.5f);
+    canvas.drawPath(shape, stroke);
+    leaf(canvas, 1, height * .38f, 11, -160, 0xff60ab70);
+    leaf(canvas, 5, height * .67f, 12, -32, 0xff83c47c);
+    canvas.restoreToCount(save);
+  }
+
+  private void drawTier(Canvas canvas, Tier tier, int index) {
+    RectF area = tier.bounds;
+    float bob = dp(2) * wave(5200, 570 * index);
+    float bottom = area.bottom + bob;
+    round(canvas, area.left + dp(3), area.top + dp(12) + bob, area.right - dp(3),
+        bottom + dp(5), dp(27), 0xffa9c6e8);
+    for (float x = area.left + dp(21); x < area.right - dp(13); x += dp(29)) {
+      circle(canvas, x, bottom - dp(4), dp(15), 0xffcfe5f8);
+      circle(canvas, x, area.top + dp(15) + bob, dp(16), 0xffecf7ff);
+    }
+    round(canvas, area.left, area.top + dp(8) + bob, area.right, bottom - dp(3),
+        dp(25), 0xffecf7ff);
+    label(canvas, tier.title, area.left + dp(15), area.top + dp(27), 15, accent);
   }
 
   private void drawCell(Canvas canvas, Cell cell) {
     RectF area = cell.bounds;
-    paint.setColor(cell.slot.id == selectedId ? accent : WHITE);
-    canvas.drawRoundRect(area, dp(14), dp(14), paint);
-    shape.set(area);
-    shape.inset(dp(2), dp(2));
-    paint.setColor(WHITE);
-    canvas.drawRoundRect(shape, dp(12), dp(12), paint);
+    if (area.width() <= dp(18)) return;
+    boolean selected = cell.slot.id == selectedId;
+    round(canvas, area.left, area.top + dp(3), area.right, area.bottom + dp(3), dp(16),
+        sky ? 0xffaec5e0 : 0xffacc88c);
+    round(canvas, area.left, area.top, area.right, area.bottom, dp(16),
+        selected ? accent : sky ? 0xffc9dff3 : 0xffb9d297);
+    float inset = dp(selected ? 2 : 1);
+    round(canvas, area.left + inset, area.top + inset, area.right - inset, area.bottom - inset,
+        dp(15), WHITE);
 
     int save = canvas.save();
     canvas.clipRect(area.left + dp(9), area.top, area.right - dp(8), area.bottom);
     float x = area.left + dp(12);
     float y = area.top;
-    label(canvas, cell.title, x, y + dp(23), 13, accent);
-    label(canvas, cell.name, x, y + dp(45), 14, 0xff1e2932);
-    drawIcon(canvas, cell.slot, area.right - dp(21), y + dp(20));
+    label(canvas, cell.title, x, y + dp(21), 13, accent);
+    drawIllustration(canvas, cell);
+    label(canvas, cell.name, x, y + dp(121), 14, INK);
     if (sky) {
-      label(canvas, cell.quality, x, y + dp(65), 12, accent);
-      drawEffect(canvas, cell, x, y + dp(81));
+      label(canvas, cell.quality, x, y + dp(138), 12, accent);
+      drawEffect(canvas, cell, x, y + dp(153));
     }
     if (cell.slot.job != null) {
       float bottom = area.bottom;
-      label(canvas, cell.countdown, x, bottom - dp(39), 13, accent);
-      label(canvas, cell.hydration, x, bottom - dp(23), 11, MUTED);
-      paint.setColor(sky ? 0xffe5def6 : 0xffdfebd7);
+      label(canvas, cell.countdown, x, bottom - dp(31), 13, accent);
+      label(canvas, cell.hydration, x, bottom - dp(17), 11, MUTED);
       float right = area.right - dp(12);
-      shape.set(x, bottom - dp(13), right, bottom - dp(8));
-      canvas.drawRoundRect(shape, dp(3), dp(3), paint);
-      paint.setColor(accent);
-      shape.right = x + (right - x) * cell.progress;
-      canvas.drawRoundRect(shape, dp(3), dp(3), paint);
+      round(canvas, x, bottom - dp(11), right, bottom - dp(7), dp(2),
+          sky ? 0xffdee8f8 : 0xffe2eed7);
+      if (cell.progress > 0) {
+        round(canvas, x, bottom - dp(11), x + (right - x) * cell.progress, bottom - dp(7),
+            dp(2), accent);
+      }
     }
     canvas.restoreToCount(save);
   }
 
+  private void drawIllustration(Canvas canvas, Cell cell) {
+    RectF area = cell.bounds;
+    round(canvas, area.left + dp(9), area.top + dp(28), area.right - dp(9), area.top + dp(105),
+        dp(13), sky ? 0xffe0efff : 0xffedf4d7);
+    int save = canvas.save();
+    canvas.clipRect(area.left + dp(9), area.top + dp(28), area.right - dp(9), area.top + dp(105));
+    canvas.translate(area.centerX(), area.top + dp(87));
+    float scale = Math.min(density, (area.width() - dp(18)) / 110f);
+    canvas.scale(scale, scale);
+    int offset = cell.slot.id * 317;
+    if (cell.crop) {
+      if (sky) drawPot(canvas, cell.potStyle);
+      else drawBed(canvas);
+      if (cell.slot.job != null) {
+        canvas.translate(0, sky ? -14 : -3);
+        drawPlant(canvas, cell, offset);
+      }
+    } else if ("animal".equals(cell.slot.kind)) {
+      drawCoop(canvas);
+    } else {
+      drawKitchen(canvas, offset);
+    }
+    canvas.restoreToCount(save);
+  }
+
+  private void drawBed(Canvas canvas) {
+    oval(canvas, -47, -2, 48, 18, 0x3363743a);
+    round(canvas, -43, -10, 43, 12, 6, 0xff865138);
+    round(canvas, -43, -12, 43, 7, 6, 0xffcd9563);
+    round(canvas, -37, -9, 37, 4, 4, 0xff754b38);
+    line(canvas, -33, -4, 33, -4, 1.4f, 0xffaa7552);
+    line(canvas, -34, 8, 34, 8, 1, 0xffb67d51);
+    circle(canvas, -40, 8, 1.2f, 0xffefbc81);
+    circle(canvas, 40, 8, 1.2f, 0xffefbc81);
+  }
+
+  private void drawPot(Canvas canvas, int style) {
+    if (style == 2) {
+      paint.setColor(WHITE);
+      paint.setShader(silverGlow);
+      canvas.drawCircle(0, -11, 43, paint);
+      paint.setShader(null);
+      sparkle(canvas, -36, -22, 4, 0xfff7ffff);
+      sparkle(canvas, 35, -14, 3, 0xffffffff);
+    }
+    oval(canvas, -35, 5, 35, 17, 0x33526f9e);
+    shape.rewind();
+    shape.moveTo(-30, -15);
+    shape.lineTo(-23, 4);
+    shape.quadTo(-19, 13, 0, 13);
+    shape.quadTo(19, 13, 23, 4);
+    shape.lineTo(30, -15);
+    shape.close();
+    int body = style == 2 ? 0xffafc8e2 : style == 1 ? 0xff509486 : 0xffbd6441;
+    int rim = style == 2 ? 0xffe5f3ff : style == 1 ? 0xffa6d9b7 : 0xffecab78;
+    fillPath(canvas, shape, body);
+    oval(canvas, -32, -22, 32, -8, rim);
+    oval(canvas, -26, -19, 26, -11, style == 2 ? 0xff566587 : 0xff704936);
+    if (style == 1) {
+      line(canvas, -16, 3, 16, 3, 1, 0xffbdebd1);
+      leaf(canvas, -11, 3, 12, -70, 0xffbdebd1);
+      leaf(canvas, 4, 3, 12, -48, 0xffbdebd1);
+    } else if (style == 2) {
+      line(canvas, -18, 5, -8, 7, 1.5f, 0xffe5f3ff);
+      sparkle(canvas, 9, 1, 5, 0xfff7ffff);
+    } else {
+      line(canvas, -19, 3, 19, 3, 1.5f, 0xffea9a66);
+      line(canvas, -14, 7, 14, 7, 1, 0xffe78959);
+    }
+  }
+
+  private void drawPlant(Canvas canvas, Cell cell, int offset) {
+    boolean ripe = cell.stage == 3;
+    float sway = wave(3200, offset);
+    if (ripe && cell.watered) {
+      int alpha = 104 + (int) (wave(1700, offset) * 65);
+      stroke.setColor((alpha << 24) | 0x00e7a62a);
+      stroke.setStrokeWidth(1.5f);
+      canvas.drawOval(-36, -42, 36, 6, stroke);
+    }
+    int save = canvas.save();
+    canvas.rotate(sway * (ripe ? 2f : 4f));
+    if (cell.stage == 0) {
+      oval(canvas, -6, -5, 5, 0, 0xffd18a49);
+      line(canvas, -3, -2, 2, -4, 1, 0xffffcf80);
+    } else {
+      int height = cell.stage == 1 ? 13 : ripe ? 31 : 24;
+      line(canvas, 0, 0, 1, -height, 2.4f, 0xff337451);
+      leaf(canvas, 0, -7, height * .7f, -146, 0xff438a56);
+      leaf(canvas, 1, -12, height * .6f, -29, 0xff72ac5b);
+      if (cell.stage >= 2) {
+        leaf(canvas, 0, -height + 3, height * .55f, -116, 0xff4f9b5e);
+        leaf(canvas, 1, -height + 1, height * .48f, -55, 0xff88bb60);
+      }
+      if (ripe) drawFruit(canvas, cell.slot.job.cropId);
+      else if (sky && cell.stage == 2) drawBlossom(canvas, 1, -24);
+    }
+    canvas.restoreToCount(save);
+    if (ripe) {
+      float light = wave(2100, offset);
+      sparkle(canvas, -27, -28, 3.4f + light, 0xffdea022);
+      sparkle(canvas, 24, -37, 3.4f - light, 0xffffc44e);
+    }
+    if (cell.watered) drawWater(canvas, offset);
+    if (cell.bug) drawBeetle(canvas, offset);
+  }
+
+  private void drawFruit(Canvas canvas, String cropId) {
+    switch (cropId) {
+      case "carrot":
+        shape.rewind();
+        shape.moveTo(-14, -16);
+        shape.quadTo(-8, -22, 5, -16);
+        shape.quadTo(9, -12, -2, -1);
+        shape.quadTo(-5, 2, -7, -2);
+        shape.quadTo(-17, -13, -14, -16);
+        shape.close();
+        fillPath(canvas, shape, 0xffee812e);
+        line(canvas, -12, -12, -7, -11, 1.3f, 0xffffc177);
+        line(canvas, -5, -7, -1, -8, 1.3f, 0xffb75024);
+        break;
+      case "radish":
+        oval(canvas, -12, -21, 12, -3, 0xffca4162);
+        oval(canvas, -7, -19, 1, -15, 0xfff78ba2);
+        shape.rewind();
+        shape.moveTo(-8, -8);
+        shape.quadTo(0, -5, 8, -8);
+        shape.quadTo(5, -2, 0, -2);
+        shape.quadTo(0, 1, -4, 2);
+        shape.quadTo(-2, -1, -3, -3);
+        shape.quadTo(-7, -4, -8, -8);
+        shape.close();
+        fillPath(canvas, shape, 0xffffe9e1);
+        break;
+      case "corn":
+        oval(canvas, -9, -36, 9, -9, 0xffe9a229);
+        for (int row = 0; row < 4; row++) {
+          for (int column = -1; column <= 1; column++) {
+            circle(canvas, column * 4, -31 + row * 4, 1.8f, 0xffffda64);
+          }
+        }
+        leaf(canvas, 0, -3, 25, -118, 0xff438a56);
+        leaf(canvas, 0, -3, 25, -61, 0xff74aa57);
+        break;
+      case "cloudberry":
+        drawBlossom(canvas, 11, -30);
+        circle(canvas, -6, -24, 7, 0xff98a6ec);
+        circle(canvas, 1, -24, 8, 0xff8497e2);
+        circle(canvas, -2, -17, 7, 0xff667cc8);
+        circle(canvas, 4, -19, 5, 0xff758bd6);
+        circle(canvas, -8, -26, 2, 0xffe5eaff);
+        circle(canvas, 1, -27, 2, 0xffe5eaff);
+        break;
+      default:
+        circle(canvas, 1, -23, 8, 0xffe2a944);
+        break;
+    }
+  }
+
+  private void drawBlossom(Canvas canvas, float x, float y) {
+    circle(canvas, x, y - 4, 4, 0xfffdf7ff);
+    circle(canvas, x + 4, y - 1, 4, 0xffeee4ff);
+    circle(canvas, x - 4, y - 1, 4, 0xffeee4ff);
+    circle(canvas, x + 3, y + 4, 3.5f, 0xfffdf7ff);
+    circle(canvas, x - 3, y + 4, 3.5f, 0xfffdf7ff);
+    circle(canvas, x, y, 2.6f, 0xffd6a447);
+  }
+
+  private void drawWater(Canvas canvas, int offset) {
+    for (int i = 0; i < 3; i++) {
+      float fall = phase(1550, offset + i * 390);
+      float x = i == 2 ? 31 : -31 + i * 9;
+      int save = canvas.save();
+      canvas.translate(x, -27 + 28 * fall);
+      int alpha = (int) (215 * Math.sin(Math.PI * fall));
+      fillPath(canvas, dropShape, (alpha << 24) | 0x003cabe9);
+      circle(canvas, -1, 0, .85f, (alpha << 24) | 0x00e4faff);
+      canvas.restoreToCount(save);
+    }
+  }
+
+  private void drawBeetle(Canvas canvas, int offset) {
+    float x = 22 + 13 * wave(2600, offset);
+    float y = -26 + 5 * wave(1300, offset);
+    int save = canvas.save();
+    canvas.translate(x, y);
+    canvas.rotate(25 * wave(2600, offset + 650));
+    float wings = 1.5f + Math.abs(wave(210, offset)) * 3.4f;
+    oval(canvas, -5 - wings, -4, -1, 1, 0xaceeffff);
+    oval(canvas, 1, -4, 5 + wings, 1, 0xaceeffff);
+    oval(canvas, -4, -3, 4, 5, 0xff773c62);
+    circle(canvas, 0, -4, 2.2f, INK);
+    line(canvas, 0, -1, 0, 4, 1, 0xff4d273f);
+    circle(canvas, -2, 1, .8f, 0xffefabaf);
+    circle(canvas, 2, 2, .8f, 0xffefabaf);
+    canvas.restoreToCount(save);
+  }
+
+  private void drawCoop(Canvas canvas) {
+    oval(canvas, -49, 1, 48, 16, 0x3363743a);
+    round(canvas, -30, -27, 24, 8, 3, 0xffeac087);
+    for (int y = -19; y < 8; y += 8) {
+      line(canvas, -28, y, 22, y, 1, 0xffc78d59);
+    }
+    roof(canvas, -34, -25, -4, -50, 28, 0xffa84036);
+    line(canvas, -33, -25, -4, -48, 2, 0xffdb6752);
+    round(canvas, -13, -19, 6, 8, 6, 0xff744a38);
+    round(canvas, -13, 4, 6, 9, 1, 0xffc28a5a);
+    oval(canvas, 21, -1, 44, 10, 0xfffff6e0);
+    circle(canvas, 38, -5, 6, 0xfffff6e0);
+    circle(canvas, 37, -11, 2.2f, 0xffc64e46);
+    circle(canvas, 40, -6, 1, INK);
+    line(canvas, 42, -4, 46, -3, 2, 0xffd7963f);
+    line(canvas, 32, 9, 32, 12, 1.2f, 0xff9c6538);
+    line(canvas, 37, 9, 37, 12, 1.2f, 0xff9c6538);
+  }
+
+  private void drawKitchen(Canvas canvas, int offset) {
+    oval(canvas, -47, 1, 47, 16, 0x3363743a);
+    for (int i = 0; i < 3; i++) {
+      float rise = phase(3800, offset + i * 1260);
+      float x = 16 + 17 * rise + 4 * wave(2800, offset + i * 700);
+      float radius = 3 + rise * 5;
+      int alpha = (int) (165 * (1 - rise));
+      oval(canvas, x - radius, -42 - 14 * rise - radius * .6f, x + radius,
+          -42 - 14 * rise + radius * .6f, (alpha << 24) | 0x009d987f);
+    }
+    round(canvas, 10, -42, 22, -22, 2, 0xffa7654b);
+    round(canvas, 8, -43, 24, -39, 2, 0xff815043);
+    round(canvas, -29, -22, 29, 8, 4, 0xffd59067);
+    roof(canvas, -33, -20, -8, -36, 33, 0xff657563);
+    round(canvas, -12, -15, 12, 7, 8, 0xff5b4942);
+    circle(canvas, 1, 2, 4.5f, 0xffed8757);
+    circle(canvas, 2, 3, 2.5f, 0xffffd383);
+    line(canvas, -27, -6, -17, -6, 1, 0xffa7654b);
+    line(canvas, 17, -6, 27, -6, 1, 0xffa7654b);
+  }
+
+  private void roof(Canvas canvas, float left, float base, float peakX, float peakY, float right,
+      int color) {
+    shape.rewind();
+    shape.moveTo(left, base);
+    shape.lineTo(peakX, peakY);
+    shape.lineTo(right, base);
+    shape.close();
+    fillPath(canvas, shape, color);
+  }
+
+  private static Path leafShape() {
+    Path path = new Path();
+    path.moveTo(0, 0);
+    path.cubicTo(.20f, -.45f, .72f, -.46f, 1, 0);
+    path.cubicTo(.64f, .30f, .24f, .35f, 0, 0);
+    path.close();
+    return path;
+  }
+
+  private static Path dropShape() {
+    Path path = new Path();
+    path.moveTo(0, -5);
+    path.cubicTo(-1.5f, -2, -3, -1, -3, 1);
+    path.cubicTo(-3, 5, 3, 5, 3, 1);
+    path.cubicTo(3, -1, 1.5f, -2, 0, -5);
+    path.close();
+    return path;
+  }
+
+  private void leaf(Canvas canvas, float x, float y, float length, float angle, int color) {
+    int save = canvas.save();
+    canvas.translate(x, y);
+    canvas.rotate(angle);
+    canvas.scale(length, length);
+    fillPath(canvas, leafShape, color);
+    line(canvas, .16f, 0, .76f, -.035f, .045f, 0x66e8f6a5);
+    canvas.restoreToCount(save);
+  }
+
+  private void sparkle(Canvas canvas, float x, float y, float radius, int color) {
+    line(canvas, x - radius * .65f, y, x + radius * .65f, y, 1.2f, color);
+    line(canvas, x, y - radius, x, y + radius, 1.2f, color);
+  }
+
+  private void fillPath(Canvas canvas, Path path, int color) {
+    paint.setColor(color);
+    canvas.drawPath(path, paint);
+  }
+
+  private void circle(Canvas canvas, float x, float y, float radius, int color) {
+    paint.setColor(color);
+    canvas.drawCircle(x, y, radius, paint);
+  }
+
+  private void oval(Canvas canvas, float left, float top, float right, float bottom, int color) {
+    paint.setColor(color);
+    canvas.drawOval(left, top, right, bottom, paint);
+  }
+
+  private void round(Canvas canvas, float left, float top, float right, float bottom, float radius,
+      int color) {
+    paint.setColor(color);
+    canvas.drawRoundRect(left, top, right, bottom, radius, radius, paint);
+  }
+
+  private void line(Canvas canvas, float x1, float y1, float x2, float y2, float width, int color) {
+    stroke.setColor(color);
+    stroke.setStrokeWidth(width);
+    canvas.drawLine(x1, y1, x2, y2, stroke);
+  }
+
+  private float phase(int period, int offset) {
+    return (float) Math.floorMod(frameTime + offset, (long) period) / period;
+  }
+
+  private float wave(int period, int offset) {
+    return (float) Math.sin(2 * Math.PI * phase(period, offset));
+  }
+
   private void wrapEffect(Cell cell, float width) {
-    paint.setTextSize(dp(11));
+    textPaint.setTextSize(dp(11));
     String effect = cell.effect;
-    int end = paint.breakText(effect, true, Math.max(0, width), null);
+    width = Math.max(0, width);
+    int end = textPaint.breakText(effect, true, width, null);
     if (end < effect.length()) {
       int space = effect.lastIndexOf(' ', end);
       if (space > 0) end = space;
     }
     cell.effectEnd = end;
     cell.effectNext = end < effect.length() && effect.charAt(end) == ' ' ? end + 1 : end;
+    cell.effectSecondEnd = cell.effectNext
+        + textPaint.breakText(effect, cell.effectNext, effect.length(), true, width, null);
   }
 
   private void drawEffect(Canvas canvas, Cell cell, float x, float y) {
     if (cell.effect.isEmpty()) return;
-    paint.setColor(MUTED);
-    paint.setTextSize(dp(11));
-    canvas.drawText(cell.effect, 0, cell.effectEnd, x, y, paint);
-    if (cell.effectNext < cell.effect.length()) {
-      canvas.drawText(cell.effect, cell.effectNext, cell.effect.length(), x, y + dp(13), paint);
-    }
-  }
-
-  private void drawIcon(Canvas canvas, GardenModels.Slot slot, float x, float y) {
-    paint.setColor(sky ? 0xff9c87ca : slot.isCrop() ? 0xffa67a58 : 0xffe4b069);
-    shape.set(x - dp(8), y, x + dp(8), y + dp(9));
-    canvas.drawRoundRect(shape, dp(3), dp(3), paint);
-    if (slot.isCrop() && slot.job != null) {
-      paint.setColor(0xff438956);
-      shape.set(x - dp(7), y - dp(8), x + dp(1), y);
-      canvas.drawOval(shape, paint);
-      shape.offset(dp(6), -dp(2));
-      canvas.drawOval(shape, paint);
+    textPaint.setColor(MUTED);
+    textPaint.setTextSize(dp(11));
+    canvas.drawText(cell.effect, 0, cell.effectEnd, x, y, textPaint);
+    if (cell.effectNext < cell.effectSecondEnd) {
+      canvas.drawText(cell.effect, cell.effectNext, cell.effectSecondEnd, x, y + dp(13), textPaint);
     }
   }
 
   private void label(Canvas canvas, String text, float x, float y, int size, int color) {
-    paint.setColor(color);
-    paint.setTextSize(dp(size));
-    canvas.drawText(text, x, y, paint);
+    textPaint.setColor(color);
+    textPaint.setTextSize(dp(size));
+    canvas.drawText(text, x, y, textPaint);
   }
 
   @Override public boolean onTouchEvent(MotionEvent event) {
