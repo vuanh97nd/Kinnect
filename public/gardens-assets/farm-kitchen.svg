@@ -1,7 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 177">
   <defs><linearGradient id="plaster" x2="0" y2="1"><stop stop-color="#fff0b9"/><stop offset="1" stop-color="#dcb782"/></linearGradient><linearGradient id="tile" x2="0" y2="1"><stop stop-color="#5eaaa0"/><stop offset="1" stop-color="#35747c"/></linearGradient></defs>
   <ellipse cx="115" cy="160" rx="102" ry="13" fill="#537844" opacity=".26"/>
-  <path d="M157 23q-1-11 12-9 7-13 22-7 9 4 4 10 11 4 9 9-7 8-24 4-11 5-23-7Z" fill="#fff3d9" opacity=".84"/>
   <g stroke="#5f5650" stroke-width="3" stroke-linejoin="round" stroke-linecap="round">
     <path d="m150 36 23-3v44l-23 2Z" fill="#c78067"/>
     <path d="m146 33 29-5 4 9-30 5Z" fill="#edaa80"/><path d="m152 52 19-3m-19 13 19-3" stroke="#a26755" stroke-width="2"/>

@@ -19,7 +19,7 @@ const state = (gameId, version, extra = {}) => ({
   ...extra,
 });
 
-function browser(handler) {
+function browser(handler, view) {
   const host = new EventTarget();
   const links = [];
   const requests = [];
@@ -32,11 +32,33 @@ function browser(handler) {
   const stationButtons = [];
   const privacy = [];
   const social = new Map();
+  const effectNodes = [];
+  const bounce = new Set();
+  const anchors = new Map();
+  const effectAnchor = key => {
+    if (!anchors.has(key)) anchors.set(key, {
+      dataset: { sceneObject: key },
+      querySelector: () => ({ classList: { add: value => bounce.add(value), remove: value => bounce.delete(value) } }),
+      appendChild: node => { node.anchor = key; node.attached = true; },
+    });
+    return anchors.get(key);
+  };
   let monotonic = 15;
   let sequence = 0;
   host.ownerDocument = {
+    defaultView: view,
     getElementById: id => links.find(link => link.id === id),
-    createElement: () => new EventTarget(),
+    createElement(tag) {
+      if (tag === "link") return new EventTarget();
+      const child = {};
+      const node = {
+        get firstChild() { return this.innerHTML ? child : null; },
+        setAttribute() {},
+        remove() { node.attached = false; },
+      };
+      effectNodes.push(node);
+      return node;
+    },
     head: { appendChild: link => links.push(link) },
   };
   host.contains = () => true;
@@ -44,6 +66,8 @@ function browser(handler) {
     "[data-seeds]": [select],
     "[data-countdown]": [countdown],
     "[data-growth]": [growth],
+    "[data-scene-object]": Array.from(host.innerHTML?.matchAll(/data-scene-object="([^"]+)"/g) ?? [],
+      ([, key]) => effectAnchor(key)),
     "[data-station-countdown]": stationTimers,
     '[data-garden="collect_animal"], [data-garden="collect_craft"]': stationButtons,
     "[data-privacy]": privacy,
@@ -64,7 +88,7 @@ function browser(handler) {
     },
   };
   return {
-    host, links, requests, options, countdown, growth, harvest, select, stationTimers, stationButtons, privacy, social,
+    host, links, requests, options, countdown, growth, harvest, select, stationTimers, stationButtons, privacy, social, effectNodes, bounce,
     advance: ms => { monotonic += ms; },
     emit: data => socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) })),
     async click(command, key = "") {
@@ -90,7 +114,16 @@ test("hook loads styles only for garden games and disposes with the host signal"
     assert.match(ui.host.innerHTML, /Nông Trại/);
     assert.match(ui.host.innerHTML, /Gieo hạt/);
     assert.match(ui.host.innerHTML, /garden-stage.+garden-barn.+garden-kitchen.+garden-growth-empty/s);
+    assert.match(ui.host.innerHTML, /data-garden-hud.+data-garden="toggle-sfx".+data-garden-stage.+garden-context/s);
+    for (const key of ["shop", "inventory", "orders", "friends", "settings"]) {
+      assert.match(ui.host.innerHTML, new RegExp(`data-garden="open-drawer" data-key="${key}" aria-haspopup="dialog"`));
+    }
+    assert.doesNotMatch(ui.host.innerHTML, /<dialog|garden-panels/);
+    await ui.click("open-drawer", "inventory");
+    assert.match(ui.host.innerHTML, /<dialog[^>]+data-drawer="inventory"[^>]+aria-labelledby=/);
     assert.match(ui.host.innerHTML, /Hạt giống.+Nông sản.+Vàng trong game/s);
+    await ui.click("close-drawer");
+    assert.doesNotMatch(ui.host.innerHTML, /<dialog/);
     assert.doesNotMatch(ui.host.innerHTML, new RegExp("2" + "D|ví|Xu nạp|tiền thật", "i"));
     assert.doesNotMatch(ui.host.innerHTML, /\sstyle\s*=|<style\b/i);
     parent.abort();
@@ -164,14 +197,83 @@ test("a failed write retries the identical command and requestId", async () => {
     await flush();
     await ui.click("plant", "1");
     assert.match(ui.host.innerHTML, /Thử lại thao tác/);
+    assert.equal(ui.effectNodes.length, 0);
     await ui.click("retry");
     const writes = ui.requests.filter(call => call.method === "POST");
     assert.equal(writes.length, 2);
     assert.deepEqual(writes[0].payload, writes[1].payload);
     assert.match(ui.host.innerHTML, /Đã cập nhật khu vườn/);
+    assert.equal(ui.effectNodes[0].className, "garden-juice garden-juice-seed");
   } finally {
     dispose();
   }
+});
+
+test("SFX opt-in is lazy and confirmed harvest uses a pooled reward burst", async () => {
+  const preferences = new Map();
+  const notes = [];
+  let created = 0;
+  let closed = 0;
+  const value = { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+  const node = () => ({ connect(next) { return next; }, disconnect() {}, gain: { ...value } });
+  class AudioContext {
+    currentTime = 0;
+    state = "running";
+    constructor() { created++; }
+    createGain() { return node(); }
+    createOscillator() {
+      return { ...node(), frequency: value, start: time => notes.push(time), stop() {} };
+    }
+    async close() { closed++; }
+  }
+  const view = { AudioContext, localStorage: {
+    getItem: key => preferences.get(key),
+    setItem: (key, next) => preferences.set(key, next),
+  } };
+  const ui = browser(({ payload }) => {
+    if (payload?.action === "plant") return reply(state("farm", 3, {
+      slots: [{ slotId: 1, job: { cropId: "radish", jobId: "new", readyAtMs: 22_000 } }],
+    }));
+    if (payload?.action === "harvest") return reply(state("farm", 2, {
+      inventory: [{ itemId: "gold", quantity: 7 }, { itemId: "crop:radish", quantity: 1 }, { itemId: "seed:radish", quantity: 1 }],
+    }));
+    return reply(state("farm", 1, {
+      inventory: [{ itemId: "gold", quantity: 2 }],
+      slots: [{ slotId: 1, job: { cropId: "radish", jobId: "ripe", readyAtMs: 9_000, wateredAtMs: 0 } }],
+    }));
+  }, view);
+  const dispose = mountGarden(ui.host, "farm", ui.options);
+  try {
+    await flush();
+    assert.equal(created, 0);
+    assert.match(ui.host.innerHTML, /data-garden="toggle-sfx" aria-label="Bật âm thanh" aria-pressed="false"/);
+    await ui.click("toggle-sfx");
+    assert.equal(created, 1);
+    assert.equal(preferences.get("kinnect.gardens.sfx"), "on");
+    assert.match(ui.host.innerHTML, /data-garden="toggle-sfx" aria-label="Tắt âm thanh" aria-pressed="true"/);
+    await ui.click("harvest", "1");
+    assert.equal(notes.length, 3);
+    const [effect] = ui.effectNodes;
+    assert.equal(effect.anchor, "slot:1");
+    assert.equal(effect.firstChild.textContent, "+5 vàng · +1 Củ cải");
+    assert.match(effect.className, /garden-juice-gold/);
+    assert.equal([...effect.innerHTML.matchAll(/class="garden-particle"/g)].length, 6);
+    assert.ok(ui.bounce.has("garden-bounce"));
+    await new Promise(resolve => setTimeout(resolve, 880));
+    assert.equal(effect.attached, false);
+    assert.equal(ui.bounce.size, 0);
+    await ui.click("toggle-sfx");
+    assert.equal(preferences.get("kinnect.gardens.sfx"), "off");
+    await ui.click("plant", "1");
+    assert.equal(ui.effectNodes.length, 1);
+    assert.equal(effect.attached, true);
+    assert.equal(effect.className, "garden-juice garden-juice-seed");
+    assert.equal(notes.length, 3);
+  } finally {
+    dispose();
+  }
+  assert.equal(closed, 1);
+  assert.equal(ui.effectNodes[0].attached, false);
 });
 
 test("WebSocket refreshes newer revisions and rejects a stale in-flight snapshot", async () => {
@@ -226,7 +328,10 @@ test("farm visits and watering use the friend contract and refresh the daily all
   const dispose = mountGarden(ui.host, "farm", ui.options);
   try {
     await flush();
+    await ui.click("open-drawer", "orders");
     assert.match(ui.host.innerHTML, /Đơn hàng NPC.+Quán ăn.+Củ cải × 2/s);
+    await ui.click("close-drawer");
+    await ui.click("open-drawer", "friends");
     assert.match(ui.host.innerHTML, /&lt;img src=x&gt;/);
     assert.doesNotMatch(ui.host.innerHTML, /<img/);
     await ui.click("visit", "friend-1");
@@ -234,10 +339,10 @@ test("farm visits and watering use the friend contract and refresh the daily all
     const visit = ui.requests.find(call => call.path === route + "/visit" && call.method === "POST");
     assert.deepEqual(visit.payload, {});
     assert.match(ui.host.innerHTML, /Tưới hộ/);
-    assert.match(ui.host.innerHTML, /2\/5 \(UTC\)/);
+    assert.match(ui.host.innerHTML, /data-garden-quota>2\/5</);
     await ui.click("water_friend", "1");
     assert.ok(ui.requests.some(call => call.path === route && call.method === "GET"));
-    assert.match(ui.host.innerHTML, /1\/5 \(UTC\)/);
+    assert.match(ui.host.innerHTML, /data-garden-quota>1\/5</);
     assert.match(ui.host.innerHTML, /data-garden="harvest_friend" data-key="1" disabled/);
     assert.deepEqual(ui.requests.find(call => call.path.endsWith("/actions")).payload, {
       action: "water_friend", slotId: 1, jobId: "friend-job", targetUserId: "friend-1", requestId: "request-1",
@@ -270,6 +375,7 @@ test("farm seed shop uses snapshot prices, disables unaffordable seeds and updat
   const dispose = mountGarden(ui.host, "farm", ui.options);
   try {
     await flush();
+    await ui.click("open-drawer", "shop");
     assert.match(ui.host.innerHTML, /Cửa hàng hạt giống.+Củ cải<\/strong><p>2 vàng.+Cà rốt<\/strong><p>3 vàng.+Bắp<\/strong><p>4 vàng/s);
     assertGardenButton(ui, "buy_seed", "radish", false);
     assertGardenButton(ui, "buy_seed", "carrot", true);
@@ -312,19 +418,23 @@ test("farm stations consume snapshot ingredients and unlock collection at the se
   const dispose = mountGarden(ui.host, "farm", ui.options);
   try {
     await flush();
+    await ui.click("select-station", "animal");
     assert.match(ui.host.innerHTML, /Chuồng gà.+Nguyên liệu: Bắp × 1.+Cho gà ăn/s);
-    assert.match(ui.host.innerHTML, /Bếp nấu súp.+Nguyên liệu: Củ cải × 1, Cà rốt × 1.+Nấu súp/s);
     assertGardenButton(ui, "feed_animal", "animal", false);
+    await ui.click("select-station", "craft");
+    assert.match(ui.host.innerHTML, /Bếp nấu súp.+Nguyên liệu: Củ cải × 1, Cà rốt × 1.+Nấu súp/s);
     assertGardenButton(ui, "start_craft", "craft", true);
     stock.set("crop:carrot", 1);
     ui.emit({ type: "garden-updated", gameId: "farm", revision: ++version });
     await flush();
     assertGardenButton(ui, "start_craft", "craft", false);
+    await ui.click("select-station", "animal");
     await ui.click("feed_animal", "animal");
-    await ui.click("start_craft", "craft");
     assert.match(ui.host.innerHTML, /data-station-countdown="animal" role="timer">0:02<.+Thu trứng/s);
-    assert.match(ui.host.innerHTML, /data-station-countdown="craft" role="timer">0:01<.+Lấy súp/s);
     assertGardenButton(ui, "collect_animal", "animal", true);
+    await ui.click("select-station", "craft");
+    await ui.click("start_craft", "craft");
+    assert.match(ui.host.innerHTML, /data-station-countdown="craft" role="timer">0:01<.+Lấy súp/s);
     assertGardenButton(ui, "collect_craft", "craft", true);
 
     const animalTimer = { dataset: { stationCountdown: "animal" } };
@@ -346,8 +456,10 @@ test("farm stations consume snapshot ingredients and unlock collection at the se
     await new Promise(resolve => setTimeout(resolve, 310));
     assert.equal(animalTimer.textContent, "Đã hoàn thành");
     assert.equal(animalButton.disabled, false);
+    await ui.click("select-station", "animal");
     await ui.click("collect_animal", "animal");
     assertGardenButton(ui, "feed_animal", "animal", true);
+    await ui.click("open-drawer", "inventory");
     assert.match(ui.host.innerHTML, /Sản phẩm.+Súp rau củ × 1, Trứng × 1/s);
     assert.deepEqual(ui.requests.filter(call => call.method === "POST").map(call => call.payload), [
       { action: "feed_animal", slotId: 101, requestId: "request-1" },
@@ -379,6 +491,7 @@ test("sky seed purchase and tier unlock follow gold and render the unlocked pots
   const dispose = mountGarden(ui.host, "sky-garden", ui.options);
   try {
     await flush();
+    await ui.click("open-drawer", "shop");
     assert.match(ui.host.innerHTML, /Cửa hàng hạt giống.+Quả mây<\/strong><p>2 vàng.+Mở Tầng mây 2<\/h3>\s+<p>14 vàng/s);
     assertGardenButton(ui, "unlock_tier", "2", true);
     assertGardenButton(ui, "buy_seed", "cloudberry", false);
@@ -389,8 +502,10 @@ test("sky seed purchase and tier unlock follow gold and render the unlocked pots
     await flush();
     assertGardenButton(ui, "unlock_tier", "2", false);
     await ui.click("unlock_tier", "2");
+    assert.doesNotMatch(ui.host.innerHTML, /<dialog/);
     assert.doesNotMatch(ui.host.innerHTML, /Mở Tầng mây 2/);
     assert.match(ui.host.innerHTML, /Tầng mây 2.+Chậu 3.+Chậu 4/s);
+    await ui.click("open-drawer", "shop");
     assertGardenButton(ui, "buy_seed", "cloudberry", true);
     assert.deepEqual(ui.requests.filter(call => call.method === "POST").map(call => call.payload), [
       { action: "buy_seed", cropId: "cloudberry", quantity: 1, requestId: "request-1" },
@@ -429,16 +544,22 @@ test("sky garden displays ordered tiers, pot details and weekly friend scores", 
     assert.match(ui.host.innerHTML, /Tầng mây 1.+Tầng mây 2/s);
     assert.match(ui.host.innerHTML, /garden-pot-terracotta.+garden-growth-sprout.+garden-crop-cloudberry.+garden-bug/s);
     assert.match(ui.host.innerHTML, /garden-pot-ceramic.+garden-pot-silver.+garden-growth-ripe.+garden-water/s);
-    assert.doesNotMatch(ui.host.innerHTML, /\sstyle\s*=|<style\b|\b2D\b/i);
-    assert.match(ui.host.innerHTML, /Phẩm chất.+Hiếm.+Hiệu ứng.+Tăng tốc lớn/s);
-    assert.match(ui.host.innerHTML, /Bắt bọ.+Nâng cấp chậu/s);
+    assert.doesNotMatch(ui.host.innerHTML, new RegExp("\\sstyle\\s*=|<style\\b|\\b2" + "D\\b", "i"));
+    assert.match(ui.host.innerHTML, /data-garden-score>7</);
+    await ui.click("select-bug", "1");
+    assert.match(ui.host.innerHTML, /data-garden="select-bug" data-key="1"\s+aria-pressed="true"/);
+    assert.match(ui.host.innerHTML, /Bọ · Chậu 1.+data-garden="catch-bug"/s);
+    await ui.click("catch-bug", "1");
+    await ui.click("select-slot", "2");
+    assert.match(ui.host.innerHTML, /Phẩm chất Hiếm · Hiệu ứng Tăng tốc lớn/);
+    assert.match(ui.host.innerHTML, /Nâng cấp chậu/);
+    await ui.click("upgrade-pot", "2");
+    await ui.click("open-drawer", "friends");
     assert.match(ui.host.innerHTML, /Xếp hạng tuần · Bạn bè.+Vườn của Lan<\/strong>\s+<span class="garden-rank-self">Bạn<\/span>.+7 điểm/s);
     assert.match(ui.host.innerHTML, /&lt;Vườn A&gt;<\/strong>\s+<span>6 điểm<\/span>/);
     assert.match(ui.host.innerHTML, /ten_nguoi_dung<\/strong>\s+<span class="garden-rank-self">Bạn<\/span>/);
     assert.match(ui.host.innerHTML, /<strong>by-id<\/strong>/);
     assert.doesNotMatch(ui.host.innerHTML, /hidden-handle/);
-    await ui.click("catch-bug", "1");
-    await ui.click("upgrade-pot", "2");
     assert.deepEqual(ui.requests.filter(call => call.method === "POST").map(call => call.payload), [
       { action: "catch-bug", slotId: 1, jobId: "m1", requestId: "request-1" },
       { action: "upgrade-pot", slotId: 2, requestId: "request-2" },
@@ -451,6 +572,7 @@ test("sky garden displays ordered tiers, pot details and weekly friend scores", 
 test("illustrations in the garden stylesheet are same-origin static SVGs", async t => {
   const css = await readFile(new URL("../public/v2-gardens.css", import.meta.url), "utf8");
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(css, /@keyframes garden-bounce.+@keyframes garden-float.+@keyframes garden-burst/s);
   const assets = new Set(Array.from(css.matchAll(/url\("([^"]+)"\)/g), match => match[1]));
   const files = await readdir(new URL("../public/gardens-assets/", import.meta.url));
   assert.deepEqual(assets, new Set(files.map(file => "/gardens-assets/" + file)));
@@ -519,8 +641,12 @@ test("social settings, direct and group invites, and completed milestones use th
   const dispose = mountGarden(ui.host, "farm", ui.options);
   try {
     await flush();
+    await ui.click("open-drawer", "settings");
     assert.match(ui.host.innerHTML, /Nhận thông báo khu vườn/);
-    const fields = [...ui.host.innerHTML.matchAll(/<(?:input|select)\b[^>]*>/g)].map(([tag]) => tag);
+    const inputs = ui.host.innerHTML.match(/<input\b[^>]*>/g) ?? [];
+    await ui.click("close-drawer");
+    await ui.click("open-drawer", "friends");
+    const fields = [...inputs, ...(ui.host.innerHTML.match(/<select\b[^>]*>/g) ?? [])];
     assert.equal(fields.length, 7);
     for (const attribute of ["id", "name"]) {
       const values = fields.map(tag => new RegExp(`\\s${attribute}="([^"]+)"`).exec(tag)?.[1]);
@@ -545,11 +671,15 @@ test("social settings, direct and group invites, and completed milestones use th
     await ui.click("share");
     assert.match(ui.host.innerHTML, /Bạn chưa đạt mốc thành tích này/);
     assert.doesNotMatch(ui.host.innerHTML, /Đã chia sẻ thành tích lên Feed/);
+    await ui.click("close-drawer");
+    await ui.click("open-drawer", "settings");
     for (const [field, checked] of Object.entries({
       allowFriendVisit: false, allowFriendHelpHarvest: false, gardenPushEnabled: true,
     })) ui.privacy.push({ dataset: { privacy: field }, checked });
     await ui.click("privacy");
     assert.match(ui.host.innerHTML, /Đã lưu quyền riêng tư vườn/);
+    await ui.click("close-drawer");
+    await ui.click("open-drawer", "friends");
     assert.match(ui.host.innerHTML, /data-garden="invite-user" data-key="" disabled/);
     assert.deepEqual(ui.requests.filter(call => call.method === "POST").map(({ path, payload }) =>
       [path.split("/").at(-1), payload]), [
@@ -593,9 +723,11 @@ test("a sky deep link supports catching bugs and harvesting for the owner until 
     assert.match(ui.host.innerHTML, /Bắt bọ hộ/);
     assert.match(ui.host.innerHTML, /Thu hoạch hộ sẽ đưa nông sản vào kho của chủ vườn/);
     await ui.click("catch_bug_friend", "1");
+    await ui.click("select-slot", "2");
     await ui.click("harvest_friend", "2");
     assert.match(ui.host.innerHTML, /Nông sản đã vào kho của chủ vườn/);
-    assert.match(ui.host.innerHTML, /0\/5 \(UTC\)/);
+    assert.match(ui.host.innerHTML, /data-garden-quota>0\/5</);
+    await ui.click("select-slot", "1");
     assert.match(ui.host.innerHTML, /data-garden="water_friend" data-key="1" disabled/);
     assert.deepEqual(ui.requests.filter(call => call.method === "POST").map(call => call.payload), [
       {},
@@ -603,7 +735,10 @@ test("a sky deep link supports catching bugs and harvesting for the owner until 
       { action: "harvest_friend", slotId: 2, jobId: "ripe", targetUserId: "pal", requestId: "request-2" },
     ]);
     await ui.click("home");
+    await ui.click("open-drawer", "friends");
     assert.match(ui.host.innerHTML, /value="sky_tier_2"/);
+    await ui.click("close-drawer");
+    await ui.click("open-drawer", "settings");
     assert.doesNotMatch(ui.host.innerHTML, /data-privacy="gardenPushEnabled"/);
   } finally {
     dispose();
@@ -656,6 +791,7 @@ test("friend harvest permission changes and access revocation remove stale contr
     assert.match(ui.host.innerHTML, /Chủ vườn đã tắt quyền thu hoạch hộ/);
     assert.doesNotMatch(ui.host.innerHTML, /data-garden="harvest_friend"/);
     status = 404;
+    await ui.click("select-slot", "2");
     await ui.click("water_friend", "2");
     assert.match(ui.host.innerHTML, /Không thể ghé vườn này/);
     assert.doesNotMatch(ui.host.innerHTML, /garden-slot/);

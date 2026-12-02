@@ -31,16 +31,6 @@
   <use href="#tree" transform="translate(187 270) scale(.69)"/>
   <use href="#tree" transform="translate(899 269) scale(1.16)"/>
   <use href="#tree" transform="translate(940 279) scale(.81)"/>
-  <g transform="translate(221 180)" stroke="#735757" stroke-width="3" stroke-linejoin="round">
-    <path d="m-13 14-8 63q25 7 46 0l-9-63Z" fill="#f7dcad"/>
-    <path d="M0 57q7-5 9 2v22H-4V61q0-3 4-4Z" fill="#9b765d"/>
-    <path d="M-23 18 1-6l27 24q-27 6-51 0Z" fill="#bb6751"/>
-    <g transform="translate(2 20) rotate(-26)">
-      <path d="M-41 0h82M0-41v82" stroke-linecap="round"/>
-      <path d="M4-39h12L7-10H4ZM39 4v12L10 7V4ZM-4 39h-12l9-29h3ZM-39-4v-12l29 9v3Z" fill="#fff1c4"/>
-      <circle r="5" fill="#ce845d"/>
-    </g>
-  </g>
   <path d="M0 319q140-68 331-15 133 43 283 4 189-69 346 24v198H0Z" fill="url(#meadow)"/>
   <path d="M790 287c-79 23-78 53-128 80-100 62-68 110 90 163H533c-88-68-64-126 70-175 58-23 89-52 187-68Z" fill="#efd197" opacity=".89"/>
   <path d="M568 462q-15-32 29-60m92-56 31-17" fill="none" stroke="#ffe9b2" stroke-linecap="round" stroke-width="5"/>

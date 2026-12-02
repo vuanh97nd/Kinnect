@@ -1,6 +1,6 @@
 const games = {
-  farm: { name: "Nông Trại", icon: "🌾" },
-  "sky-garden": { name: "Khu Vườn Trên Mây", icon: "☁️" },
+  farm: { name: "Nông Trại" },
+  "sky-garden": { name: "Khu Vườn Trên Mây" },
 };
 const crops = {
   radish: "Củ cải",
@@ -84,8 +84,15 @@ function helpQuota(data) {
   return { cap, remaining: Math.max(0, cap - used) };
 }
 
-function renderSocial(data, people, groups, busy, formPrefix) {
+function renderPrivacy(data, busy, formPrefix) {
   const privacy = privacyFields.filter(([field]) => typeof data.privacy?.[field] === "boolean");
+  return privacy.length ? `<section class="garden-panel garden-social"><h3>Quyền riêng tư vườn</h3>
+    ${privacy.map(([field, label]) => `<label><input type="checkbox" id="${formPrefix}-privacy-${field}" name="${formPrefix}-privacy-${field}" data-privacy="${field}"
+      ${data.privacy[field] ? "checked" : ""}${busy ? " disabled" : ""}> ${label}</label>`).join("")}
+    ${button("Lưu quyền riêng tư", "privacy", "", busy)}</section>` : "<p>Cài đặt quyền riêng tư chưa khả dụng.</p>";
+}
+
+function renderSocial(data, people, groups, busy, formPrefix) {
   const milestones = [["first_harvest", "Vụ thu hoạch đầu tiên"]];
   if (data.assistance?.points > 0) milestones.push(["first_help", "Lần đầu giúp bạn bè"]);
   if (data.orders?.some(order => order.fulfilled)) milestones.push(["first_order", "Đơn hàng đầu tiên"]);
@@ -97,11 +104,7 @@ function renderSocial(data, people, groups, busy, formPrefix) {
   const select = (label, key, entries) => `<label>${label}<select id="${formPrefix}-social-${key}" name="${formPrefix}-social-${key}" data-social="${key}"${busy ? " disabled" : ""}>
     ${options(entries)}</select></label>`;
   const invitesDisabled = busy || data.privacy?.allowFriendVisit === false;
-  return `${privacy.length ? `<section class="garden-panel garden-social"><h3>Quyền riêng tư vườn</h3>
-    ${privacy.map(([field, label]) => `<label><input type="checkbox" id="${formPrefix}-privacy-${field}" name="${formPrefix}-privacy-${field}" data-privacy="${field}"
-      ${data.privacy[field] ? "checked" : ""}${busy ? " disabled" : ""}> ${label}</label>`).join("")}
-    ${button("Lưu quyền riêng tư", "privacy", "", busy)}</section>` : ""}
-    <section class="garden-panel garden-social"><h3>Mời ghé vườn qua Chat</h3>
+  return `<section class="garden-panel garden-social"><h3>Mời ghé vườn qua Chat</h3>
       ${people.size ? select("Bạn bè", "invite-user", people) + button("Mời bạn", "invite-user", "", invitesDisabled) : ""}
       ${groups.size ? select("Nhóm Chat", "invite-group", groups) + button("Mời nhóm", "invite-group", "", invitesDisabled) : ""}
       ${!people.size && !groups.size ? "<p>Chưa có bạn bè hoặc nhóm để mời.</p>" : ""}
@@ -163,11 +166,38 @@ function renderOrders(orders, busy) {
     : `<p>${orders ? "Chưa có đơn hàng." : "Đơn hàng chưa mở."}</p>`}</section>`;
 }
 
-function renderSlot(slot, { sky, friend, busy, seeds, now, quota, allowFriendHelpHarvest, helped, formPrefix }) {
+const slotLabel = (sky, id) => `${sky ? "Chậu" : "Ô đất"} ${id}`;
+const picked = (context, type, key) => context.selection?.type === type && context.selection.key === String(key);
+
+function renderSlot(slot, context) {
+  const { sky, now } = context;
   const { slotId, job, pot } = slot;
-  const ready = job && countdown(job.readyAtMs, now);
+  const key = esc(slotId);
   const crop = job && Object.hasOwn(crops, job.cropId) ? job.cropId : "generic";
   const material = Object.hasOwn(potArt, pot?.quality) ? potArt[pot.quality] : "terracotta";
+  const label = esc(slotLabel(sky, slotId));
+  const stage = growthStage(job, now);
+  const bug = sky && job?.hasBug;
+  return `<div class="garden-slot" data-scene-object="slot:${key}">
+    <button type="button" class="garden-object garden-plot" data-garden="select-slot" data-key="${key}"
+      aria-pressed="${picked(context, "slot", slotId)}">
+      <span class="garden-plot-art" data-bounce aria-hidden="true">
+        <span class="garden-bed${sky ? ` garden-pot-${material}` : ""}"></span>
+        <span class="garden-growth garden-growth-${stage}" data-growth="${key}">
+          <span class="garden-crop garden-crop-${crop}"></span><span class="garden-sparkles"></span>
+        </span>
+        ${job?.wateredAtMs != null ? '<span class="garden-water"></span>' : ""}
+      </span>
+      <span class="garden-object-label">${label}${job ? `<span data-countdown="${key}">${countdown(job.readyAtMs, now)}</span>` : ""}</span>
+    </button>
+    ${bug ? `<button type="button" class="garden-bug-target" data-garden="select-bug" data-key="${key}"
+      aria-pressed="${picked(context, "bug", slotId)}" aria-label="Bọ trên ${label.toLowerCase()}"><span class="garden-bug" aria-hidden="true"></span></button>` : ""}
+  </div>`;
+}
+
+function renderSlotControls(slot, { sky, friend, busy, seeds, now, quota, allowFriendHelpHarvest, helped, formPrefix, selection }) {
+  const { slotId, job, pot } = slot;
+  const ready = job && countdown(job.readyAtMs, now);
   let controls = "";
   if (!job && !friend && seeds.length) {
     controls = `<div class="garden-plant"><label>Hạt giống
@@ -176,39 +206,24 @@ function renderSlot(slot, { sky, friend, busy, seeds, now, quota, allowFriendHel
       </label>${button(sky ? "Trồng" : "Gieo hạt", "plant", slotId, busy)}</div>`;
   } else if (job && friend) {
     const disabled = busy || quota?.remaining === 0 || helped?.has(job.jobId);
-    if (job.wateredAtMs == null) controls += button("Tưới hộ", "water_friend", slotId, disabled);
     if (sky && job.hasBug) controls += button("Bắt bọ hộ", "catch_bug_friend", slotId, disabled);
+    if (job.wateredAtMs == null) controls += button("Tưới hộ", "water_friend", slotId, disabled);
     if (allowFriendHelpHarvest && job.wateredAtMs != null) {
       controls += button("Thu hoạch hộ", "harvest_friend", slotId, disabled || !(job.readyAtMs <= now));
     }
   } else if (job) {
+    if (sky && job.hasBug) controls += button("Bắt bọ", "catch-bug", slotId, busy);
     if (job.wateredAtMs == null) controls += button("Tưới nước", "water", slotId, busy);
     controls += button("Thu hoạch", "harvest", slotId, busy || !(job.readyAtMs <= now) || job.wateredAtMs == null);
-    if (sky && job.hasBug) controls += button("Bắt bọ", "catch-bug", slotId, busy);
   }
   if (sky && !friend && pot?.canUpgrade) controls += button("Nâng cấp chậu", "upgrade-pot", slotId, busy);
 
-  return `<article class="garden-slot">
-    <div class="garden-plot" aria-hidden="true">
-      <span class="garden-bed${sky ? ` garden-pot-${material}` : ""}"></span>
-      <span class="garden-growth garden-growth-${growthStage(job, now)}" data-growth="${esc(slotId)}">
-        <span class="garden-crop garden-crop-${crop}"></span>
-        <span class="garden-sparkles"></span>
-      </span>
-      ${job?.wateredAtMs != null ? '<span class="garden-water"></span>' : ""}
-      ${sky && job?.hasBug ? '<span class="garden-bug"></span>' : ""}
-    </div>
-    <header><div>
-      <h4>${sky ? "Chậu" : "Ô đất"} ${esc(slotId)}</h4>
-      <p>${job ? esc(cropName(job.cropId)) : "Đang trống"}</p></div>
-    </header>
-    ${sky ? `<dl class="garden-pot"><div><dt>Phẩm chất</dt><dd>${esc(pot?.qualityLabel ?? pot?.quality ?? "Chưa công bố")}</dd></div>
-      <div><dt>Hiệu ứng</dt><dd>${esc(pot?.effectLabel ?? "Chưa công bố")}</dd></div></dl>` : ""}
-    ${job ? `<p class="garden-progress"><span data-countdown="${esc(slotId)}">${ready}</span>
-      <span>${job.hasBug && sky ? "Có bọ · " : ""}${job.wateredAtMs == null ? "Cần tưới nước" : "Đã tưới"}</span></p>` : ""}
-    ${!job && !friend && !seeds.length ? "<p>Kho đã hết hạt giống.</p>" : ""}
-    ${controls ? `<div class="garden-controls">${controls}</div>` : ""}
-  </article>`;
+  const label = esc(slotLabel(sky, slotId));
+  return `<div class="garden-context-info"><h3>${selection.type === "bug" ? `Bọ · ${label}` : label}</h3>
+    <p>${job ? `${esc(cropName(job.cropId))} · ${job.hasBug && sky ? "Có bọ · " : ""}${job.wateredAtMs == null ? "Cần tưới nước" : "Đã tưới"} · <span data-countdown="${esc(slotId)}" role="timer">${ready}</span>` : "Đang trống"}</p>
+    ${sky && pot ? `<p>Phẩm chất ${esc(pot.qualityLabel ?? pot.quality)} · Hiệu ứng ${esc(pot.effectLabel ?? "Chưa công bố")}</p>` : ""}
+    ${!job && !friend && !seeds.length ? "<p>Kho đã hết hạt giống.</p>" : ""}</div>
+    ${controls ? `<div class="garden-controls">${controls}</div>` : ""}`;
 }
 
 const farmStationControls = {
@@ -222,18 +237,30 @@ const stationCountdown = (job, now) => countdown(job?.readyAtMs, now, "Đã hoà
 
 function renderStation(kind, data, context) {
   const controls = farmStationControls[kind];
+  const job = !context.friend && data.stations?.[kind]?.job;
+  return `<div class="garden-station garden-station-${kind}" data-scene-object="station:${kind}">
+    <button type="button" class="garden-object garden-station-target" data-garden="select-station" data-key="${kind}"
+      aria-pressed="${picked(context, "station", kind)}">
+      <span class="garden-building garden-${controls.art}" data-bounce aria-hidden="true">${kind === "craft" ? '<span class="garden-smoke"></span>' : ""}</span>
+      <span class="garden-object-label"><span class="garden-${controls.icon}" aria-hidden="true"></span>${controls.name}
+        ${job ? `<span data-station-countdown="${kind}">${stationCountdown(job, context.now)}</span>` : ""}</span>
+    </button>
+  </div>`;
+}
+
+function renderStationControls(kind, data, context) {
+  const controls = farmStationControls[kind];
   const station = context.friend ? null : data.stations?.[kind];
   const job = station?.job;
   const inputs = station?.inputs ?? [];
   const hasInputs = inputs.every(({ itemId, quantity }) => stockQuantity(data, itemId) >= quantity);
-  return `<div class="garden-station"><span class="garden-building garden-${controls.art}" aria-hidden="true"></span>
-    <h3 class="garden-station-label"><span class="garden-${controls.icon}" aria-hidden="true"></span>${controls.name}</h3>
-    ${station ? `<div class="garden-station-controls">
-      <p>Nguyên liệu: ${inputs.map(({ itemId, quantity }) => `${esc(itemName(itemId))} × ${number(quantity)}`).join(", ")}</p>
-      ${job ? `<p class="garden-progress"><span data-station-countdown="${kind}" role="timer">${stationCountdown(job, context.now)}</span></p>
-        ${button(controls.collectLabel, controls.collect, kind, context.busy || !(job.readyAtMs <= context.now))}`
-        : button(controls.startLabel, controls.start, kind, context.busy || !hasInputs)}
-    </div>` : ""}</div>`;
+  return `<div class="garden-context-info"><h3>${controls.name}</h3>
+    ${station ? `<p>${job ? `<span data-station-countdown="${kind}" role="timer">${stationCountdown(job, context.now)}</span>`
+      : `Nguyên liệu: ${inputs.map(({ itemId, quantity }) => `${esc(itemName(itemId))} × ${number(quantity)}`).join(", ")}`}</p>`
+      : "<p>Trạm hiện chưa khả dụng.</p>"}</div>
+    ${station ? `<div class="garden-controls">${job
+      ? button(controls.collectLabel, controls.collect, kind, context.busy || !(job.readyAtMs <= context.now))
+      : button(controls.startLabel, controls.start, kind, context.busy || !hasInputs)}</div>` : ""}`;
 }
 
 function slotTier(slot) {
@@ -242,17 +269,14 @@ function slotTier(slot) {
 
 function renderBoard(state, context) {
   const { data } = state;
-  const seeds = (data.inventory ?? []).filter(item => item.itemId.startsWith("seed:") && item.quantity > 0)
-    .map(item => ({ cropId: item.itemId.slice(5), quantity: item.quantity }));
-  const slot = value => renderSlot(value, { ...context, seeds });
-  if (!context.sky) return `<div class="garden-stage">
+  const slot = value => renderSlot(value, context);
+  const empty = '<p class="garden-empty">Khu vườn chưa có chỗ trồng.</p>';
+  if (!context.sky) return `<div class="garden-stage" data-garden-stage>
+    <div class="garden-windmill" aria-hidden="true"><span></span></div>
     <div class="garden-stations">
       ${Object.keys(farmStationControls).map(kind => renderStation(kind, data, context)).join("")}
     </div>
-    ${data.slots.length ? `<div class="garden-grid">${data.slots.map(slot).join("")}</div>`
-      : '<p class="garden-empty">Khu vườn chưa có chỗ trồng.</p>'}</div>`;
-
-  if (!data.slots.length) return '<div class="garden-stage"><p class="garden-empty">Khu vườn chưa có chỗ trồng.</p></div>';
+    ${data.slots.length ? `<div class="garden-grid">${data.slots.map(slot).join("")}</div>` : empty}</div>`;
 
   const tiers = new Map();
   for (const item of data.slots) {
@@ -260,8 +284,18 @@ function renderBoard(state, context) {
     if (!tiers.has(tier)) tiers.set(tier, []);
     tiers.get(tier).push(item);
   }
-  return `<div class="garden-stage"><div class="garden-tiers">${Array.from(tiers).sort(([a], [b]) => a - b).map(([tier, slots]) =>
-    `<section class="garden-tier"><h3>Tầng mây ${esc(tier)}</h3><div class="garden-grid">${slots.map(slot).join("")}</div></section>`).join("")}</div></div>`;
+  return `<div class="garden-stage" data-garden-stage>${tiers.size ? `<div class="garden-tiers">${Array.from(tiers).sort(([a], [b]) => a - b).map(([tier, slots]) =>
+    `<section class="garden-tier" data-scene-object="tier:${esc(tier)}"><h3>Tầng mây ${esc(tier)}</h3><div class="garden-grid">${slots.map(slot).join("")}</div></section>`).join("")}</div>` : empty}</div>`;
+}
+
+function renderContext(data, context) {
+  const { selection } = context;
+  const seeds = (data.inventory ?? []).filter(item => item.itemId.startsWith("seed:") && item.quantity > 0)
+    .map(item => ({ cropId: item.itemId.slice(5), quantity: item.quantity }));
+  const slot = data.slots.find(item => String(item.slotId) === selection?.key);
+  const content = selection?.type === "station" ? renderStationControls(selection.key, data, context)
+    : slot ? renderSlotControls(slot, { ...context, seeds }) : "<p>Chọn một đối tượng trong vườn.</p>";
+  return `<section class="garden-context" aria-label="Thao tác trong vườn">${content}</section>`;
 }
 
 function renderLeaderboard(board, myId) {
@@ -272,6 +306,158 @@ function renderLeaderboard(board, myId) {
         ${entry.userId === myId || entry.isMe ? '<span class="garden-rank-self">Bạn</span>' : ""}
         <span>${number(entry.score)} điểm</span></li>`).join("")}</ol>`
       : `<p>${board ? "Chưa có điểm trong tuần này." : "Chưa tải được bảng xếp hạng."}</p>`}</section>`;
+}
+
+const drawers = {
+  shop: ["Cửa hàng", "store"],
+  inventory: ["Kho đồ", "basket"],
+  orders: ["Đơn NPC", "order"],
+  friends: ["Bạn bè & BXH", "friends"],
+  settings: ["Cài đặt", "settings"],
+};
+
+const sounds = {
+  plant: ["seed", "Đã gieo hạt", [[270, 175, .08], [390, 320, .07, .055]]],
+  water: ["water", "Đã tưới", [[730, 420, .12], [560, 380, .12, .055]]],
+  harvest: ["gold", "Đã thu hoạch", [[523, 523, .21], [659, 659, .24, .06], [784, 784, .32, .12]]],
+  "catch-bug": ["bug", "Bắt được bọ!", [[340, 88, .13]]],
+  "upgrade-pot": ["gold", "Chậu đã nâng cấp", [[415, 415, .14], [622, 622, .23, .08]]],
+  feed_animal: ["seed", "Đã cho gà ăn", [[375, 450, .08], [445, 540, .10, .09]]],
+  start_craft: ["seed", "Đang nấu súp", [[290, 400, .10], [350, 455, .13, .08]]],
+  collect_animal: ["gold", "Đã thu trứng", [[520, 775, .18]]],
+  collect_craft: ["gold", "Đã lấy súp", [[440, 440, .14], [587, 587, .23, .08]]],
+  "fulfill-order": ["gold", "Đã giao đơn", [[440, 440, .22], [554, 554, .23, .07], [660, 660, .29, .14]]],
+  unlock_tier: ["gold", "Đã mở tầng mây", [[392, 392, .24], [587, 587, .24, .08], [784, 784, .36, .16]]],
+};
+const soundFor = action => sounds[action?.replace(/_friend$/, "").replace("catch_bug", "catch-bug")];
+const audioPreference = "kinnect.gardens.sfx";
+
+function createGardenAudio(view) {
+  let context, bus, waterNoise;
+  const Constructor = view?.AudioContext ?? view?.webkitAudioContext;
+  let enabled = false;
+  try { enabled = !!Constructor && view.localStorage.getItem(audioPreference) === "on"; } catch {}
+
+  function unlock() {
+    if (!enabled) return;
+    try {
+      if (!context) {
+        context = new Constructor();
+        bus = context.createGain();
+        bus.connect(context.destination);
+      }
+      bus.gain.value = .26;
+      if (context.state === "suspended") void context.resume().catch(() => {});
+    } catch {
+      // Audio is optional on devices with a blocked or unavailable output.
+    }
+  }
+
+  function play(sound) {
+    if (!enabled || context?.state !== "running" || !bus) return;
+    try {
+      const start = context.currentTime;
+      const pitch = .96 + Math.random() * .08;
+      const [, , notes] = sound;
+      for (const [from, to, duration, delay = 0] of notes) {
+        const oscillator = context.createOscillator();
+        oscillator.type = from === to ? "sine" : "triangle";
+        oscillator.frequency.setValueAtTime(from * pitch, start + delay);
+        oscillator.frequency.exponentialRampToValueAtTime(to * pitch, start + delay + duration);
+        envelope(oscillator, oscillator, start + delay, duration, .24);
+      }
+      if (sound === sounds.water && context.createBuffer) {
+        if (!waterNoise) {
+          waterNoise = context.createBuffer(1, Math.ceil(context.sampleRate * .18), context.sampleRate);
+          const samples = waterNoise.getChannelData(0);
+          for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1;
+        }
+        const source = context.createBufferSource();
+        const filter = context.createBiquadFilter();
+        source.buffer = waterNoise;
+        filter.type = "bandpass";
+        filter.frequency.value = 1650 * pitch;
+        source.connect(filter);
+        envelope(source, filter, start, .17, .38);
+      }
+    } catch {
+      // Gameplay feedback remains visible if the audio device changes mid-action.
+    }
+  }
+
+  function envelope(source, output, start, duration, volume) {
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(.001, start);
+    gain.gain.linearRampToValueAtTime(volume, start + .012);
+    gain.gain.exponentialRampToValueAtTime(.001, start + duration);
+    output.connect(gain).connect(bus);
+    source.onended = () => {
+      source.disconnect();
+      if (output !== source) output.disconnect();
+      gain.disconnect();
+    };
+    source.start(start);
+    source.stop(start + duration);
+  }
+
+  return {
+    get enabled() { return enabled; },
+    available: !!Constructor,
+    unlock,
+    play,
+    toggle() {
+      if (!Constructor) return;
+      enabled = !enabled;
+      try { view.localStorage.setItem(audioPreference, enabled ? "on" : "off"); } catch {}
+      if (enabled) unlock();
+      else if (bus) bus.gain.value = 0;
+    },
+    dispose() { if (context && context.state !== "closed") void context.close().catch(() => {}); },
+  };
+}
+
+function createGardenEffects(host) {
+  const pool = [];
+  const active = new Map();
+
+  function release(effect) {
+    clearTimeout(effect.timer);
+    effect.anchor?.querySelector("[data-bounce]")?.classList.remove("garden-bounce");
+    effect.node.remove();
+    active.delete(effect.key);
+    pool.push(effect.node);
+  }
+
+  function attach(effect) {
+    const anchor = Array.from(host.querySelectorAll("[data-scene-object]"))
+      .find(node => node.dataset.sceneObject === effect.key) ??
+      host.querySelector(`[data-drawer="${effect.key === "order" ? "orders" : "none"}"] .garden-drawer-header`) ??
+      host.querySelector("[data-garden-stage]");
+    if (!anchor || anchor === effect.anchor) return;
+    effect.anchor = anchor;
+    anchor.querySelector("[data-bounce]")?.classList.add("garden-bounce");
+    anchor.appendChild(effect.node);
+  }
+
+  return {
+    restore() { for (const effect of active.values()) attach(effect); },
+    play({ key, tone, label }) {
+      if (active.has(key)) release(active.get(key));
+      if (active.size === 3) release(active.values().next().value);
+      const node = pool.pop() ?? host.ownerDocument.createElement("span");
+      // One reusable cluster per action, with six fixed CSS trajectories.
+      if (!node.firstChild) {
+        node.setAttribute("aria-hidden", "true");
+        node.innerHTML = '<span class="garden-float"></span>' + '<i class="garden-particle"></i>'.repeat(6);
+      }
+      node.className = `garden-juice garden-juice-${tone}`;
+      node.firstChild.textContent = label;
+      const effect = { key, node, timer: setTimeout(() => release(effect), 850) };
+      active.set(key, effect);
+      attach(effect);
+    },
+    dispose() { for (const effect of active.values()) release(effect); },
+  };
 }
 
 /** Mount one garden for the active game. The returned function releases its resources. */
@@ -287,10 +473,15 @@ export function mountGarden(host, gameId, options = {}) {
   const request = options.fetch ?? globalThis.fetch;
   const newId = options.newRequestId ?? (() => globalThis.crypto.randomUUID());
   const people = new Map(), groups = new Map(), helped = new Map();
+  const privacyDraft = new Map(), socialDraft = new Map(), seedDraft = new Map();
+  const audio = createGardenAudio(host.ownerDocument.defaultView);
+  const effects = createGardenEffects(host);
   let own, friend, leaderboard, activeFriend, socket, reconnectTimer;
   let error = "", notice = "", busy = false, loading = true, failedMutation;
   let revision = 0, refreshTask, refreshQueued = false, reconnectDelay = 1000;
   let friendsUnavailable = false;
+  let selection, drawer, focusDrawer = false, restoreFocus, pendingEffect;
+  let myId = options.me?.id;
 
   if (options.signal?.aborted) return () => {};
   loadStyles(host.ownerDocument);
@@ -313,48 +504,97 @@ export function mountGarden(host, gameId, options = {}) {
     return data;
   }
 
+  function renderDrawer(disabled, status) {
+    if (!drawer || !own || activeFriend) return "";
+    const data = own.data;
+    const content = {
+      shop: () => renderSeedShop(data, disabled) + (sky ? renderTierUnlock(data, disabled) : ""),
+      inventory: () => inventory(data),
+      orders: () => renderOrders(data.orders, disabled),
+      friends: () => renderLeaderboard(leaderboard, myId) + `<section class="garden-panel"><h3>Vườn bạn bè</h3>
+        ${people.size ? `<ul class="garden-list">${Array.from(people, ([id, name]) => `<li><strong>${esc(name)}</strong>
+          ${button("Ghé vườn", "visit", id, disabled)}</li>`).join("")}</ul>`
+          : `<p>${friendsUnavailable ? "Chưa tải được danh sách bạn bè." : "Chưa có bạn bè để ghé thăm."}</p>`}</section>` +
+        renderSocial(data, people, groups, disabled, formPrefix),
+      settings: () => renderPrivacy(data, disabled, formPrefix),
+    }[drawer]();
+    return `<dialog class="garden-drawer" data-drawer="${drawer}" aria-labelledby="${formPrefix}-drawer-title">
+      <header class="garden-drawer-header"><h2 id="${formPrefix}-drawer-title">${drawers[drawer][0]}</h2>
+        <button type="button" data-garden="close-drawer" aria-label="Đóng ngăn kéo" autofocus>×</button></header>
+      <div class="garden-drawer-body">${status}${content || "<p>Cửa hàng chưa có mặt hàng.</p>"}</div></dialog>`;
+  }
+
   function render() {
     if (signal.aborted) return;
     const selected = activeFriend ? friend : own;
     const quota = helpQuota(own?.data);
     const controlsDisabled = busy || !!failedMutation;
-    const privacyDraft = new Map(Array.from(host.querySelectorAll("[data-privacy]"))
-      .filter(input => input.checked !== input.defaultChecked).map(input => [input.dataset.privacy, input.checked]));
-    const socialDraft = new Map(Array.from(host.querySelectorAll("[data-social]"),
-      input => [input.dataset.social, input.value]));
+    const drawerScroll = host.querySelector(".garden-drawer-body")?.scrollTop;
+    const focused = host.ownerDocument.activeElement;
+    const focus = restoreFocus ?? (focused && host.contains(focused) ? focused : null);
+    restoreFocus = null;
+    const status = notice && !error ? `<p class="garden-notice" role="status">${esc(notice)}</p>` : "";
+    const alert = error ? `<div class="garden-error"><p role="alert">${esc(error)}</p>
+      ${button(failedMutation ? "Thử lại thao tác" : "Tải lại", "retry", "", busy)}
+      ${failedMutation ? button("Bỏ qua", "dismiss", "", busy) : ""}</div>` : "";
+    const selectedSlot = selected?.data.slots.find(slot => String(slot.slotId) === selection?.key);
+    if (selection?.type === "bug" && !selectedSlot?.job?.hasBug) selection = { ...selection, type: "slot" };
+    if (selection?.type !== "station" && !selectedSlot) {
+      const first = selected?.data.slots[0];
+      selection = first ? { type: "slot", key: String(first.slotId) } : null;
+    }
+    const context = selected && {
+      sky, friend: !!activeFriend, busy: controlsDisabled, now: serverTime(selected, now()), quota, formPrefix, selection,
+      allowFriendHelpHarvest: friend?.data.allowFriendHelpHarvest, helped: helped.get(activeFriend),
+    };
+    const score = leaderboard?.entries?.find(entry => entry.isMe || entry.userId === myId)?.score ?? 0;
+    const audioLabel = audio.available ? (audio.enabled ? "Tắt âm thanh" : "Bật âm thanh") : "Âm thanh không khả dụng";
     host.innerHTML = `<section class="garden-game garden-${gameId}" aria-label="${game.name}">
-      <header class="garden-banner"><div><h2>${game.name}</h2>
-        <p>${activeFriend ? esc(people.get(activeFriend) ?? activeFriend) : "Vườn của bạn"}</p></div>
-        <span aria-hidden="true">${game.icon}</span></header>
-      ${activeFriend ? button("Về vườn của bạn", "home", "", busy) : ""}
-      ${error ? `<div class="garden-error"><p role="alert">${esc(error)}</p>
-        ${button(failedMutation ? "Thử lại thao tác" : "Tải lại", "retry", "", busy)}
-        ${failedMutation ? button("Bỏ qua", "dismiss", "", busy) : ""}</div>` : ""}
-      ${notice ? `<p class="garden-notice" role="status">${esc(notice)}</p>` : ""}
-      ${quota ? `<p class="garden-notice">Lượt trợ giúp còn lại hôm nay: ${number(quota.remaining)}/${number(quota.cap)} (UTC)</p>` : ""}
-      ${activeFriend && friend?.data.allowFriendHelpHarvest ? "<p>Thu hoạch hộ sẽ đưa nông sản vào kho của chủ vườn.</p>" : ""}
-      ${selected ? renderBoard(selected, {
-        sky, friend: !!activeFriend, busy: controlsDisabled, now: serverTime(selected, now()), quota, formPrefix,
-        allowFriendHelpHarvest: friend?.data.allowFriendHelpHarvest, helped: helped.get(activeFriend),
-      })
-        : (loading || busy ? '<p role="status">Đang tải khu vườn…</p>' : "")}
-      ${!activeFriend && own ? `<div class="garden-panels">${inventory(own.data)}
-        ${renderSeedShop(own.data, controlsDisabled)}
-        ${sky ? renderTierUnlock(own.data, controlsDisabled) : renderOrders(own.data.orders, controlsDisabled)}
-        ${renderLeaderboard(leaderboard, options.me?.id)}
-        ${renderSocial(own.data, people, groups, controlsDisabled, formPrefix)}
-        <section class="garden-panel"><h3>Vườn bạn bè</h3>
-          ${people.size ? `<ul class="garden-list">${Array.from(people, ([id, name]) => `<li><strong>${esc(name)}</strong>
-            ${button("Ghé vườn", "visit", id, busy || !!failedMutation)}</li>`).join("")}</ul>`
-            : `<p>${friendsUnavailable ? "Chưa tải được danh sách bạn bè." : "Chưa có bạn bè để ghé thăm."}</p>`}</section>
-      </div>` : ""}</section>`;
+      <header class="garden-hud" data-garden-hud>
+        <div class="garden-hud-top"><div><h2>${game.name}</h2>
+          <p>${activeFriend ? esc(people.get(activeFriend) ?? activeFriend) : "Vườn của bạn"}</p></div>
+          <dl class="garden-stats">
+            <div><dt>Vàng</dt><dd data-garden-gold>${own ? number(stockQuantity(own.data, "gold")) : "–"}</dd></div>
+            <div><dt>Điểm tuần</dt><dd data-garden-score>${leaderboard && (myId || score) ? number(score) : "–"}</dd></div>
+            <div title="Lượt trợ giúp làm mới theo UTC"><dt>Lượt giúp</dt><dd data-garden-quota>${quota ? `${number(quota.remaining)}/${number(quota.cap)}` : "–"}</dd></div>
+          </dl>
+          <button type="button" class="garden-audio" data-garden="toggle-sfx" aria-label="${audioLabel}" aria-pressed="${audio.enabled}"${audio.available ? "" : " disabled"}>
+            <span aria-hidden="true">${audio.enabled ? "♪" : "♫"}</span><span>${audio.enabled ? "Âm bật" : "Âm tắt"}</span></button>
+        </div>
+        ${activeFriend ? button("Về vườn của bạn", "home", "", busy) : `<nav class="garden-tools" aria-label="Tiện ích khu vườn">
+          ${Object.entries(drawers).map(([key, [label, icon]]) => `<button type="button" data-garden="open-drawer" data-key="${key}" aria-haspopup="dialog"${own ? "" : " disabled"}>
+            <span class="garden-tool-icon garden-icon-${icon}" aria-hidden="true"></span>${label}</button>`).join("")}
+        </nav>`}
+      </header>
+      ${selected ? renderBoard(selected, context) + renderContext(selected.data, context)
+        : (loading || busy ? '<p class="garden-loading" role="status">Đang tải khu vườn…</p>' : "")}
+      ${drawer ? "" : alert + status}
+      ${activeFriend && friend?.data.allowFriendHelpHarvest ? '<p class="garden-help-note">Thu hoạch hộ sẽ đưa nông sản vào kho của chủ vườn.</p>' : ""}
+      ${renderDrawer(controlsDisabled, alert + status)}
+    </section>`;
     for (const input of host.querySelectorAll("[data-privacy]")) {
       if (privacyDraft.has(input.dataset.privacy)) input.checked = privacyDraft.get(input.dataset.privacy);
     }
-    for (const input of host.querySelectorAll("[data-social]")) {
-      const value = socialDraft.get(input.dataset.social);
+    for (const input of host.querySelectorAll("[data-social], [data-seeds]")) {
+      const value = input.dataset.social ? socialDraft.get(input.dataset.social) : seedDraft.get(input.dataset.seeds);
       if (Array.from(input.options).some(option => option.value === value)) input.value = value;
     }
+    const dialog = host.querySelector("dialog[data-drawer]");
+    if (dialog) {
+      dialog.showModal();
+      if (drawerScroll && !focusDrawer) dialog.querySelector(".garden-drawer-body").scrollTop = drawerScroll;
+    }
+    const elements = dialog ?? host;
+    if (focus && !focusDrawer) {
+      const candidate = Array.from(elements.querySelectorAll("button[data-garden], input, select")).find(node =>
+        !node.disabled && (focus.id ? node.id === focus.id : node.dataset.garden === focus.dataset?.garden &&
+          (node.dataset.key ?? "") === (focus.dataset?.key ?? "")));
+      const fallback = dialog?.querySelector("[data-garden=close-drawer]") ??
+        host.querySelector('.garden-object[aria-pressed="true"], [data-garden="home"]:enabled');
+      (candidate ?? fallback)?.focus({ preventScroll: true });
+    }
+    focusDrawer = false;
+    effects.restore();
   }
 
   function syncTime() {
@@ -454,7 +694,7 @@ export function mountGarden(host, gameId, options = {}) {
     const incoming = revisionOf(data);
     const owner = data?.ownerId ?? data?.userId;
     if (data?.type !== "garden-updated" || data.gameId !== gameId || !validRevision(incoming) ||
-        signal.aborted || (owner && options.me?.id && owner !== options.me.id) ||
+        signal.aborted || (owner && myId && owner !== myId) ||
         incoming <= revisionOf(own?.data) || incoming < revision) return;
     if (incoming === revision && refreshTask) return;
     revision = incoming;
@@ -506,16 +746,32 @@ export function mountGarden(host, gameId, options = {}) {
   }
 
   async function mutate(path, body, message, friendId) {
+    const before = failedMutation?.body === body ? failedMutation.before : own?.data;
+    const crop = failedMutation?.body === body ? failedMutation.crop
+      : (friendId ? friend?.data : before)?.slots.find(slot => slot.slotId === body.slotId)?.job?.cropId;
     let data;
     try {
       data = await api(path, body);
     } catch (failure) {
       if (signal.aborted) return;
-      if (!failure.status || failure.status >= 500) failedMutation ??= { path, body, message, friendId };
+      if (!failure.status || failure.status >= 500) failedMutation ??= { path, body, message, friendId, before, crop };
       else failedMutation = null;
       throw failure;
     }
     if (signal.aborted) return;
+    const sound = soundFor(body.action);
+    if (sound) {
+      const [tone, label] = sound;
+      const key = body.action === "unlock_tier" ? "tier:2" : body.action === "fulfill-order" ? "order"
+        : /animal|craft/.test(body.action) ? `station:${body.action.split("_").at(-1)}` : `slot:${body.slotId}`;
+      const gold = stockQuantity(data, "gold") - stockQuantity(before ?? {}, "gold");
+      const rewardId = body.action === "harvest" && crop ? `crop:${crop}`
+        : body.action === "collect_animal" ? "animal:egg" : body.action === "collect_craft" ? "product:vegetable_soup" : null;
+      const quantity = rewardId && stockQuantity(data, rewardId) - stockQuantity(before ?? {}, rewardId);
+      const rewards = [gold > 0 ? `+${number(gold)} vàng` : "", quantity > 0 ? `+${number(quantity)} ${itemName(rewardId)}` : ""].filter(Boolean);
+      pendingEffect = { key, tone, label: rewards.join(" · ") || label, sound };
+    }
+    if (body.action === "update_privacy") privacyDraft.clear();
     failedMutation = null;
     notice = message;
     if (friendId) {
@@ -524,16 +780,54 @@ export function mountGarden(host, gameId, options = {}) {
     }
     if (!updateOwn(data)) await refresh();
     if (friendId && activeFriend === friendId) await readFriend(friendId);
+    if (body.action === "unlock_tier" && drawer === "shop") {
+      restoreFocus = { dataset: { garden: "open-drawer", key: drawer } };
+      drawer = null;
+    }
     void loadLeaderboard();
   }
 
+  function closeDrawer() {
+    if (!drawer) return;
+    restoreFocus = { dataset: { garden: "open-drawer", key: drawer } };
+    drawer = null;
+    render();
+  }
+
   async function onClick(event) {
+    if (event.target.matches?.("dialog[data-drawer]")) {
+      closeDrawer();
+      return;
+    }
     const target = event.target.closest?.("button[data-garden]");
     if (!target || !host.contains(target) || target.disabled || signal.aborted) return;
     const { garden: command, key } = target.dataset;
+    if (command === "toggle-sfx") {
+      audio.toggle();
+      render();
+      return;
+    }
+    audio.unlock();
+    if (command === "open-drawer" && own && !activeFriend && Object.hasOwn(drawers, key)) {
+      drawer = key;
+      focusDrawer = true;
+      render();
+      return;
+    }
+    if (command === "close-drawer") {
+      closeDrawer();
+      return;
+    }
+    if (command === "select-slot" || command === "select-station" || command === "select-bug") {
+      selection = { type: command.slice(7), key };
+      render();
+      return;
+    }
     if (command === "home") {
       activeFriend = null;
       friend = null;
+      selection = null;
+      seedDraft.clear();
       error = failedMutation ? error : "";
       notice = "";
       render();
@@ -564,6 +858,9 @@ export function mountGarden(host, gameId, options = {}) {
         await Promise.all([refresh(), loadPeople(), loadGroups(), loadLeaderboard()]);
       } else if (command === "visit") {
         if (visitId.test(key)) {
+          drawer = null;
+          selection = null;
+          seedDraft.clear();
           activeFriend = key;
           friend = null;
           await readFriend(key, true);
@@ -620,6 +917,11 @@ export function mountGarden(host, gameId, options = {}) {
     } finally {
       busy = false;
       render();
+      if (!signal.aborted && pendingEffect) {
+        effects.play(pendingEffect);
+        audio.play(pendingEffect.sound);
+        pendingEffect = null;
+      }
     }
   }
 
@@ -641,6 +943,17 @@ export function mountGarden(host, gameId, options = {}) {
   render();
   const timer = setInterval(syncTime, 250);
   host.addEventListener("click", onClick, { signal });
+  host.addEventListener("cancel", event => {
+    if (!event.target.matches?.("dialog[data-drawer]")) return;
+    event.preventDefault();
+    closeDrawer();
+  }, { signal, capture: true });
+  host.addEventListener("change", ({ target }) => {
+    const { privacy, social, seeds } = target.dataset ?? {};
+    if (privacy) privacyDraft.set(privacy, target.checked);
+    if (social) socialDraft.set(social, target.value);
+    if (seeds) seedDraft.set(seeds, target.value);
+  }, { signal });
   if (options.socket) {
     options.socket.addEventListener("message", onMessage, { signal });
     options.socket.addEventListener("open", onOpen, { signal });
@@ -649,6 +962,10 @@ export function mountGarden(host, gameId, options = {}) {
   void loadPeople();
   void loadGroups();
   void loadLeaderboard();
+  if (!myId) void api("/api/me").then(data => {
+    myId = data.user?.id ?? data.id;
+    render();
+  }).catch(() => {});
 
   function dispose() {
     if (signal.aborted) return;
@@ -657,6 +974,8 @@ export function mountGarden(host, gameId, options = {}) {
     clearInterval(timer);
     clearTimeout(reconnectTimer);
     socket?.close();
+    effects.dispose();
+    audio.dispose();
     host.innerHTML = "";
   }
   options.signal?.addEventListener("abort", dispose, { once: true });
