@@ -373,11 +373,27 @@ public class GardenModelsTest {
     assertTrue("Run from the repository or one of its subdirectories", root != null);
     Path sources = root.resolve(relative);
     String forbidden = "2" + "d";
-    for (String name : new String[] {"Activity", "CanvasView", "Models", "ApiClient"}) {
+    for (String name : new String[] {"Activity", "CanvasView", "Models", "ApiClient", "Audio"}) {
       Path file = sources.resolve("Garden" + name + ".java");
       String source = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
       assertFalse(file.toString(), source.toLowerCase(Locale.ROOT).contains(forbidden));
     }
+  }
+
+  @Test public void mapsGardenActionsToExpectedSoundCues() {
+    assertEquals("garden_sfx_plant", GardenAudio.actionCue("plant"));
+    assertEquals("garden_sfx_water", GardenAudio.actionCue("water"));
+    assertEquals("garden_sfx_water", GardenAudio.actionCue("water_friend"));
+    assertEquals("garden_sfx_bug", GardenAudio.actionCue("catch-bug"));
+    assertEquals("garden_sfx_bug", GardenAudio.actionCue("catch_bug_friend"));
+    assertEquals("garden_sfx_harvest", GardenAudio.actionCue("harvest"));
+    assertEquals("garden_sfx_harvest", GardenAudio.actionCue("harvest_friend"));
+    assertEquals("garden_sfx_harvest", GardenAudio.actionCue("fulfill-order"));
+    assertEquals("garden_sfx_harvest", GardenAudio.actionCue("buy_seed"));
+    assertEquals("garden_sfx_upgrade", GardenAudio.actionCue("upgrade-pot"));
+    assertEquals("garden_sfx_upgrade", GardenAudio.actionCue("unlock_tier"));
+    assertEquals("garden_sfx_tap", GardenAudio.actionCue("update_privacy"));
+    assertEquals("garden_sfx_tap", GardenAudio.actionCue(null));
   }
 
   @Test public void farmBoardStartsBelowTheHorizon() {

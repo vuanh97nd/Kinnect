@@ -72,6 +72,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   private ScrollView viewport;
   private GardenCanvasView board;
   private SharedPreferences displaySettings;
+  private GardenAudio audio;
   private Dialog dialog;
   private Button readyButton;
   private long readyAtMs, lastSeconds = -1;
@@ -115,6 +116,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
         | (dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR));
 
     displaySettings = getSharedPreferences("garden-display", MODE_PRIVATE);
+    audio = new GardenAudio(this, displaySettings);
     FrameLayout root = new FrameLayout(this);
     viewport = new ScrollView(this);
     viewport.setFillViewport(true);
@@ -334,15 +336,18 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   @Override protected void onResume() {
     super.onResume();
     board.setActive(true);
+    if (audio != null) audio.onResume();
     if (snapshot != null && !busy && pending == null) refresh();
   }
 
   @Override protected void onPause() {
+    if (audio != null) audio.onPause();
     board.setActive(false);
     super.onPause();
   }
 
   @Override protected void onDestroy() {
+    if (audio != null) audio.release();
     status.removeCallbacks(hideStatus);
     status.animate().withEndAction(null).cancel();
     dismissDialog();
@@ -588,11 +593,15 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   }
 
   @Override public void onAirship() {
-    if (snapshot != null && !busy && pending == null) showOrders();
+    if (snapshot != null && !busy && pending == null) {
+      if (audio != null) audio.playTap();
+      showOrders();
+    }
   }
 
   @Override public void onLockedTier(GardenModels.CloudTier tier) {
     if (snapshot != null && !busy && pending == null && snapshot.cloudTiers.contains(tier)) {
+      if (audio != null) audio.playTap();
       LinearLayout detail = vertical();
       detail.addView(tierCard(tier), new LinearLayout.LayoutParams(-1, -2));
       showPanel("Tầng mây", detail);
@@ -627,6 +636,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
 
   @Override public void onSlot(GardenModels.Slot slot) {
     if (busy || pending != null || snapshot == null || !snapshot.boardSlots.contains(slot)) return;
+    if (audio != null) audio.playTap();
     selectedId = slot.id;
     board.select(selectedId);
     renderSelection();
@@ -969,6 +979,15 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
       displaySettings.edit().putBoolean("reduceMotion", checked).apply();
       board.setReducedMotion(checked);
     });
+    if (audio != null) {
+      CheckBox music = checkBox(detail, "Nhạc nền Vườn Mây", audio.isMusicEnabled());
+      music.setOnCheckedChangeListener((view, checked) -> audio.setMusicEnabled(checked));
+      CheckBox sfx = checkBox(detail, "Hiệu ứng âm thanh", audio.isSfxEnabled());
+      sfx.setOnCheckedChangeListener((view, checked) -> {
+        audio.setSfxEnabled(checked);
+        if (checked) audio.playTap();
+      });
+    }
     if (snapshot != null && friendId == null && snapshot.privacy != null) {
       actionButton(detail, "Quyền riêng tư vườn", true, this::showPrivacy);
     }
@@ -1136,6 +1155,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
       }
       busy = false;
       if (data != null) {
+        if (audio != null) audio.playAction(action);
         boolean retry = pending == command;
         pending = null;
         if (helping) {
