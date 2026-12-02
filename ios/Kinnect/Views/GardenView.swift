@@ -1,11 +1,20 @@
 import SwiftUI
 
+@MainActor
 struct GardenGamesView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var games: [GardenGame] = []
-    @State private var selected: GardenGame?
+    @State private var selected: Selection?
+    @State private var visitLink = ""
+    @State private var linkError: String?
     @State private var isLoading = true
     @State private var errorMessage: String?
+
+    private struct Selection: Identifiable {
+        let game: GardenGame
+        var visitor: String?
+        var id: String { game.rawValue + "/" + (visitor ?? "") }
+    }
 
     var body: some View {
         NavigationStack {
@@ -18,7 +27,7 @@ struct GardenGamesView: View {
                     }
                     ForEach(games) { game in
                         Button {
-                            selected = game
+                            selected = Selection(game: game)
                         } label: {
                             HStack(spacing: 14) {
                                 Image(systemName: game.icon)
@@ -37,6 +46,15 @@ struct GardenGamesView: View {
                         .accessibilityLabel(game.title)
                         .accessibilityHint("Mở khu vườn của bạn")
                     }
+                    TextField("Liên kết ghé vườn", text: $visitLink)
+                        .textContentType(.URL)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .textFieldStyle(.roundedBorder)
+                    Button("Mở liên kết ghé vườn") { openVisit(visitLink, entered: true) }
+                        .disabled(visitLink.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if let linkError { Text(linkError).foregroundStyle(KinnectTheme.danger) }
                     if let errorMessage {
                         Text(errorMessage).foregroundStyle(KinnectTheme.danger)
                         Button("Tải lại") { Task { await loadGames() } }
@@ -54,13 +72,39 @@ struct GardenGamesView: View {
                         .accessibilityHint("Về màn hình Tài khoản")
                 }
             }
-            .fullScreenCover(item: $selected) { game in
-                GardenView(game: game)
+            .fullScreenCover(item: $selected) { selection in
+                if let visitor = selection.visitor {
+                    GardenFriendView(api: GardenApiClient(game: selection.game),
+                                     friend: GardenFriends.Friend(id: visitor, name: nil, username: nil))
+                } else {
+                    GardenView(game: selection.game)
+                }
+            }
+            .onOpenURL { openVisit($0.absoluteString) }
+            .onReceive(AppState.shared.$pendingDeepLinkURL) { url in
+                guard let url else { return }
+                if openVisit(url.absoluteString) {
+                    Task { @MainActor in
+                        if AppState.shared.pendingDeepLinkURL == url { AppState.shared.pendingDeepLinkURL = nil }
+                    }
+                }
             }
             .task { await loadGames() }
             .refreshable { await loadGames() }
         }
         .tint(KinnectTheme.accentBright)
+    }
+
+    @MainActor @discardableResult
+    private func openVisit(_ link: String, entered: Bool = false) -> Bool {
+        guard let route = GardenVisitLink(link: link, origin: KinnectAPIClient.shared.baseURL) else {
+            if entered { linkError = "Liên kết ghé vườn không hợp lệ." }
+            return false
+        }
+        linkError = nil
+        visitLink = ""
+        selected = Selection(game: route.game, visitor: route.userId)
+        return true
     }
 
     @MainActor private func loadGames() async {
@@ -99,6 +143,7 @@ private final class GardenState: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var isSubmitting = false
     @Published private(set) var errorMessage: String?
+    @Published private(set) var notice: String?
     @Published private var pending: Pending?
     private var origin: String?
     private var accountId: String?
@@ -107,6 +152,7 @@ private final class GardenState: ObservableObject {
         api = GardenApiClient(game: game)
     }
 
+    var pendingCommand: GardenCommand? { pending?.command }
     var canRetry: Bool { pending != nil && !isSubmitting }
     var canAct: Bool { !isLoading && !isSubmitting && pending == nil }
 
@@ -145,6 +191,22 @@ private final class GardenState: ObservableObject {
         await submit(isRetry: true)
     }
 
+    func performSocial(_ success: String, operation: (String) async throws -> Void) async {
+        guard canAct, let origin, let accountId,
+              origin == api.origin, accountId == KinnectAPIClient.shared.currentAccountId else { return }
+        isSubmitting = true
+        errorMessage = nil
+        notice = nil
+        defer { isSubmitting = false }
+        do {
+            try await operation(origin)
+            guard accountId == KinnectAPIClient.shared.currentAccountId, origin == api.origin else { return }
+            notice = success
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func submit(isRetry: Bool) async {
         guard !isLoading, !isSubmitting, let pending else { return }
         guard pending.accountId == KinnectAPIClient.shared.currentAccountId, pending.origin == api.origin else {
@@ -155,17 +217,24 @@ private final class GardenState: ObservableObject {
         }
         isSubmitting = true
         errorMessage = nil
+        notice = nil
         var shouldReload = isRetry
         do {
             let result = try await api.action(pending.command, origin: pending.origin)
             if pending.accountId == KinnectAPIClient.shared.currentAccountId {
                 apply(result, from: pending.origin, accountId: pending.accountId)
+                switch pending.command.action {
+                case .harvestFriend: notice = "Đã thu hoạch hộ. Nông sản đã vào kho của chủ vườn."
+                case .waterFriend, .catchBugFriend: notice = "Đã giúp bạn bè."
+                case .updatePrivacy: notice = "Đã lưu quyền riêng tư vườn."
+                default: break
+                }
             }
             self.pending = nil
         } catch KinnectAPIError.serverError(let status, let message) where (400..<500).contains(status) {
             self.pending = nil
             errorMessage = message
-            shouldReload = status == 409
+            shouldReload = status == 409 || status == 429
         } catch KinnectAPIError.unauthorized {
             self.pending = nil
             errorMessage = KinnectAPIError.unauthorized.localizedDescription
@@ -214,7 +283,7 @@ struct GardenView: View {
     private enum Panel: Identifiable {
         case slot(Int)
         case station(Int)
-        case inventory, orders, friends, leaderboard
+        case inventory, orders, friends, leaderboard, privacy, invite, share
 
         var id: String {
             switch self {
@@ -224,6 +293,9 @@ struct GardenView: View {
             case .orders: return "orders"
             case .friends: return "friends"
             case .leaderboard: return "leaderboard"
+            case .privacy: return "privacy"
+            case .invite: return "invite"
+            case .share: return "share"
             }
         }
     }
@@ -294,6 +366,11 @@ struct GardenView: View {
             }
             Button { panel = .friends } label: { Label("Ghé vườn bạn", systemImage: "person.2") }
                 .accessibilityHint("Chọn bạn để ghé xem vườn")
+            if state.snapshot?.privacy != nil {
+                Button("Quyền riêng tư vườn") { panel = .privacy }
+            }
+            Button("Mời qua Chat") { panel = .invite }
+            Button("Chia sẻ lên Feed") { panel = .share }
             Button { panel = .leaderboard } label: { Label("Bảng xếp hạng", systemImage: "trophy") }
                 .accessibilityHint("Xem điểm tuần của bạn và bạn bè")
         } label: {
@@ -304,15 +381,18 @@ struct GardenView: View {
     }
 
     private func summary(_ snapshot: GardenSnapshot) -> some View {
-        HStack {
-            Label("\(snapshot.quantity("gold")) vàng", systemImage: "sparkles")
-                .foregroundStyle(KinnectTheme.amber)
-            Spacer()
-            if let xp = snapshot.xp {
-                Label("\(xp) XP", systemImage: "star")
-                    .foregroundStyle(KinnectTheme.accentBright)
-                    .accessibilityLabel("\(xp) điểm kinh nghiệm")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label("\(snapshot.quantity("gold")) vàng", systemImage: "sparkles")
+                    .foregroundStyle(KinnectTheme.amber)
+                Spacer()
+                if let xp = snapshot.xp {
+                    Label("\(xp) XP", systemImage: "star")
+                        .foregroundStyle(KinnectTheme.accentBright)
+                        .accessibilityLabel("\(xp) điểm kinh nghiệm")
+                }
             }
+            if let label = snapshot.assistance?.label { Text(label) }
         }
         .font(.subheadline.weight(.semibold))
         .padding(.horizontal, 16)
@@ -336,6 +416,8 @@ struct GardenView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(12)
             .background(KinnectTheme.surface)
+        } else if let notice = state.notice {
+            Text(notice).padding(8).accessibilityAddTraits(.updatesFrequently)
         }
     }
 
@@ -349,6 +431,42 @@ struct GardenView: View {
             GardenSocialView(api: state.api, showsLeaderboard: false)
         case .leaderboard:
             GardenSocialView(api: state.api, showsLeaderboard: true)
+        case .privacy:
+            detailSheet("Quyền riêng tư vườn") { _ in
+                if let privacy = state.snapshot?.privacy {
+                    GardenPrivacyForm(privacy: privacy, canSave: state.canAct) { draft in
+                        send(GardenCommand(.updatePrivacy, privacy: draft))
+                    }
+                }
+            }
+        case .invite:
+            detailSheet("Mời ghé vườn qua Chat") { _ in
+                if state.snapshot?.privacy?.allowFriendVisit == false {
+                    Text("Bật quyền ghé vườn để gửi lời mời.")
+                } else {
+                    GardenInviteList(api: state.api, canInvite: state.canAct) { id, group in
+                        Task {
+                            await state.performSocial("Đã gửi lời mời qua Chat.") { origin in
+                                try await state.api.invite(id, group: group, origin: origin)
+                            }
+                        }
+                    }
+                }
+            }
+        case .share:
+            detailSheet("Chia sẻ thành tích lên Feed") { _ in
+                ForEach(state.snapshot?.milestones ?? []) { milestone in
+                    Button(milestone.label) {
+                        Task {
+                            await state.performSocial("Đã chia sẻ thành tích lên Feed.") { origin in
+                                try await state.api.share(milestone, origin: origin)
+                            }
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(!state.canAct)
+                }
+            }
         case .inventory:
             detailSheet("Kho đồ") { _ in
                 if let snapshot = state.snapshot { inventory(snapshot) }
@@ -800,6 +918,81 @@ private struct GardenJobTimer<Content: View>: View {
     }
 }
 
+private struct GardenPrivacyForm: View {
+    @State var privacy: GardenPrivacy
+    let canSave: Bool
+    let save: (GardenPrivacy) -> Void
+
+    var body: some View {
+        Toggle("Cho phép bạn bè ghé vườn", isOn: $privacy.allowFriendVisit)
+        Toggle("Cho phép bạn bè thu hoạch hộ", isOn: $privacy.allowFriendHelpHarvest)
+        if privacy.gardenPushEnabled != nil {
+            Toggle("Nhận thông báo khu vườn", isOn: Binding(
+                get: { privacy.gardenPushEnabled == true },
+                set: { privacy.gardenPushEnabled = $0 }
+            ))
+        }
+        Button("Lưu quyền riêng tư") { save(privacy) }.buttonStyle(.borderedProminent)
+            .disabled(!canSave)
+    }
+}
+
+@MainActor
+private struct GardenInviteList: View {
+    let api: GardenApiClient
+    let canInvite: Bool
+    let invite: (String, Bool) -> Void
+
+    @State private var group = false
+    @State private var targets: [GardenFriends.Friend] = []
+    @State private var loadedGroup: Bool?
+    @State private var loading = true
+    @State private var error: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Picker("Người nhận", selection: $group) {
+                Text("Bạn bè").tag(false)
+                Text("Nhóm Chat").tag(true)
+            }
+            .pickerStyle(.segmented)
+            if loading || loadedGroup != group {
+                ProgressView("Đang tải danh sách Chat")
+            } else if let error {
+                Text(error).foregroundStyle(KinnectTheme.danger)
+                Button("Tải lại") { Task { await load(group) } }
+            } else if targets.isEmpty {
+                Text(group ? "Chưa có nhóm để mời." : "Chưa có bạn bè để mời.")
+            } else {
+                ForEach(targets) { target in
+                    Button("Mời \(target.displayName)") { invite(target.id, group) }
+                        .buttonStyle(.bordered)
+                        .disabled(!canInvite)
+                }
+            }
+        }
+        .task(id: group) { await load(group) }
+    }
+
+    private func load(_ groups: Bool) async {
+        loading = true
+        defer {
+            if !Task.isCancelled, groups == group {
+                loadedGroup = groups
+                loading = false
+            }
+        }
+        do {
+            let result = try await (groups ? api.groups() : api.friends())
+            guard !Task.isCancelled, groups == group else { return }
+            targets = result
+            error = nil
+        } catch {
+            if !Task.isCancelled, groups == group { self.error = error.localizedDescription }
+        }
+    }
+}
+
 @MainActor
 private struct GardenSocialView: View {
     let api: GardenApiClient
@@ -910,26 +1103,37 @@ private struct GardenFriendView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var helper: GardenState
     @State private var snapshot: GardenSnapshot?
     @State private var clock = GardenServerClock()
-    @State private var isVisible = false
     @State private var isLoading = false
+    @State private var visited = false
     @State private var errorMessage: String?
+    @State private var selectedSlot: Int?
+    @State private var helpedJobs: Set<String> = []
+
+    init(api: GardenApiClient, friend: GardenFriends.Friend) {
+        self.api = api
+        self.friend = friend
+        _helper = StateObject(wrappedValue: GardenState(game: api.game))
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if let errorMessage, !isLoading {
-                    VStack(spacing: 8) {
-                        Text(errorMessage).foregroundStyle(KinnectTheme.danger)
-                        Button("Tải lại") { Task { await load() } }
-                            .accessibilityHint("Tải khu vườn của \(friend.displayName)")
-                    }
-                    .padding()
-                }
+                status
                 if let snapshot {
-                    GardenBoard(snapshot: snapshot, clock: clock, timersEnabled: isVisible && scenePhase == .active)
-                        .refreshable { await load() }
+                    if let label = helper.snapshot?.assistance?.label {
+                        Text(label).font(.subheadline).padding(8)
+                    }
+                    if let selectedSlot,
+                       let slot = snapshot.slots.first(where: { $0.id == selectedSlot }),
+                       let job = slot.job {
+                        helpControls(slot, job: job, canHarvest: snapshot.allowFriendHelpHarvest == true)
+                    }
+                    GardenBoard(snapshot: snapshot, clock: clock, timersEnabled: scenePhase == .active,
+                                openSlot: { selectedSlot = selectedSlot == $0 ? nil : $0 })
+                        .refreshable { await reload() }
                 } else if isLoading || errorMessage == nil {
                     Spacer()
                     ProgressView("Đang tải khu vườn")
@@ -945,35 +1149,99 @@ private struct GardenFriendView: View {
                     Button("Đóng") { dismiss() }.accessibilityHint("Về danh sách bạn bè")
                 }
             }
-            .onAppear { isVisible = true }
-            .onDisappear { isVisible = false }
-            .task { await load() }
+            .task { await reload() }
             .onChange(of: scenePhase) { phase in
-                if phase == .active { Task { await load() } }
+                if phase == .active { Task { await reload() } }
             }
         }
     }
 
-    private func load() async {
-        guard !isLoading else { return }
+    @ViewBuilder private var status: some View {
+        if helper.isSubmitting {
+            ProgressView("Đang gửi trợ giúp").padding(8)
+        } else if let error = errorMessage ?? helper.errorMessage {
+            VStack(spacing: 6) {
+                Text(error).foregroundStyle(KinnectTheme.danger)
+                if helper.canRetry {
+                    Button("Gửi lại thao tác") { Task { await submit(nil) } }
+                } else if errorMessage != nil || helper.snapshot == nil {
+                    Button("Tải lại") { Task { await reload() } }.disabled(isLoading)
+                }
+            }
+            .padding(8)
+        } else if let notice = helper.notice {
+            Text(notice).padding(8)
+        }
+    }
+
+    private func helpControls(_ slot: GardenSlot, job: GardenJob, canHarvest: Bool) -> some View {
+        let canHelp = helper.canAct && helper.snapshot != nil && !isLoading &&
+            helper.snapshot?.assistance?.remaining != 0 && !helpedJobs.contains(job.jobId)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text(GardenItem.cropName(job.cropId)).font(.headline)
+            if helpedJobs.contains(job.jobId) { Text("Bạn đã giúp cây này.") }
+            if job.wateredAtMs == nil {
+                helpButton("Tưới hộ", action: .waterFriend, slot: slot, job: job).disabled(!canHelp)
+            }
+            if api.game == .skyGarden, job.hasBug == true {
+                helpButton("Bắt bọ hộ", action: .catchBugFriend, slot: slot, job: job).disabled(!canHelp)
+            }
+            if canHarvest, job.wateredAtMs != nil {
+                Text("Nông sản sẽ vào kho của chủ vườn.")
+                GardenJobTimer(job: job, clock: clock, enabled: scenePhase == .active) { remaining in
+                    helpButton("Thu hoạch hộ", action: .harvestFriend, slot: slot, job: job)
+                        .disabled(!canHelp || remaining != 0)
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(KinnectTheme.surface)
+    }
+
+    private func helpButton(_ label: String, action: GardenCommand.Action,
+                            slot: GardenSlot, job: GardenJob) -> some View {
+        Button(label) {
+            Task {
+                await submit(GardenCommand(action, slotId: slot.id, jobId: job.jobId, targetUserId: friend.id))
+            }
+        }
+        .buttonStyle(.bordered)
+    }
+
+    private func submit(_ command: GardenCommand?) async {
+        guard !isLoading, !helper.isSubmitting else { return }
+        let jobId = (command ?? helper.pendingCommand)?.jobId
+        if let command { await helper.send(command) }
+        else { await helper.retry() }
+        guard !Task.isCancelled, helper.pendingCommand == nil else { return }
+        if helper.notice != nil, let jobId { helpedJobs.insert(jobId) }
+        await loadFriend()
+    }
+
+    private func reload() async {
+        guard !isLoading, !helper.isSubmitting else { return }
+        await loadFriend()
+        if snapshot != nil { await helper.reload() }
+    }
+
+    private func loadFriend() async {
         isLoading = true
         defer { isLoading = false }
+        let accountId = KinnectAPIClient.shared.currentAccountId
+        let origin = api.origin
         do {
-            let result: GardenSnapshot
-            if snapshot == nil {
-                result = try await api.visit(friend.id)
-            } else {
-                result = try await api.friend(friend.id)
-            }
-            guard !Task.isCancelled else { return }
+            let result = try await (visited ? api.friend(friend.id) : api.visit(friend.id))
+            guard !Task.isCancelled, accountId == KinnectAPIClient.shared.currentAccountId, origin == api.origin else { return }
             clock.sync(serverNowMs: result.serverNowMs)
             snapshot = result
+            visited = true
             errorMessage = nil
         } catch {
-            if !Task.isCancelled {
-                snapshot = nil
-                errorMessage = error.localizedDescription
-            }
+            guard !Task.isCancelled else { return }
+            snapshot = nil
+            visited = false
+            errorMessage = GardenApiClient.visitError(error)
         }
     }
 }

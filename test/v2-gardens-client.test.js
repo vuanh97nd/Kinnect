@@ -22,6 +22,8 @@ function browser(handler) {
   const countdown = { dataset: { countdown: "1" }, textContent: "" };
   const harvest = { dataset: { key: "1" }, disabled: true };
   const select = { dataset: { seeds: "1" }, value: "radish" };
+  const privacy = [];
+  const social = new Map();
   let monotonic = 15;
   let sequence = 0;
   host.ownerDocument = {
@@ -33,8 +35,13 @@ function browser(handler) {
   host.querySelectorAll = selector => ({
     "[data-seeds]": [select],
     "[data-countdown]": [countdown],
+    "[data-privacy]": privacy,
     '[data-garden="harvest"]': [harvest],
   })[selector] ?? [];
+  host.querySelector = selector => {
+    const name = /data-social="([^"]+)"/.exec(selector)?.[1];
+    return social.has(name) ? { value: social.get(name) } : null;
+  };
   const options = {
     me: { id: "self" }, socket,
     now: () => monotonic,
@@ -46,7 +53,7 @@ function browser(handler) {
     },
   };
   return {
-    host, links, requests, options, countdown, harvest, select,
+    host, links, requests, options, countdown, harvest, select, privacy, social,
     advance: ms => { monotonic += ms; },
     emit: data => socket.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) })),
     async click(command, key = "") {
@@ -72,7 +79,7 @@ test("hook loads styles only for garden games and disposes with the host signal"
     assert.match(ui.host.innerHTML, /Nông Trại/);
     assert.match(ui.host.innerHTML, /Gieo hạt/);
     assert.match(ui.host.innerHTML, /Hạt giống.+Nông sản.+Vàng trong game/s);
-    assert.doesNotMatch(ui.host.innerHTML, /2D|ví|Xu nạp|tiền thật/i);
+    assert.doesNotMatch(ui.host.innerHTML, new RegExp("2" + "D|ví|Xu nạp|tiền thật", "i"));
     parent.abort();
     assert.equal(ui.host.innerHTML, "");
     assert.ok(ui.requests.every(call => call.signal.aborted));
@@ -150,6 +157,7 @@ test("WebSocket refreshes newer revisions and rejects a stale in-flight snapshot
   const initial = new Promise(resolve => { finishInitial = resolve; });
   const ui = browser(({ path }) => {
     if (path === "/api/friends") return reply({ users: [] });
+    if (path === "/api/groups") return reply({ groups: [] });
     if (++reads === 1) return initial;
     return reply(state("farm", 3, { slots: [{ slotId: 3, job: null }] }));
   });
@@ -175,15 +183,19 @@ test("WebSocket refreshes newer revisions and rejects a stale in-flight snapshot
   }
 });
 
-test("farm visits use preview and visit routes, and available help stays scoped to the friend", async () => {
-  const friend = state("farm", 2, { userId: "friend-1", slots: [{
-    slotId: 1, canWater: true, canHarvest: true, job: { jobId: "friend-job", cropId: "radish", readyAtMs: 9_000 },
-  }] });
+test("farm visits and watering use the friend contract and refresh the daily allowance", async () => {
+  let watered = false;
+  const friend = () => state("farm", watered ? 3 : 2, {
+    userId: "friend-1", allowFriendHelpHarvest: true, slots: [{
+      slotId: 1, job: { jobId: "friend-job", cropId: "radish", readyAtMs: 9_000, wateredAtMs: watered ? 8_000 : null },
+    }],
+  });
   const ui = browser(({ path, payload }) => {
     if (path === "/api/friends") return reply({ users: [{ id: "friend-1", name: "<img src=x>" }] });
-    if (path.includes("/friends/")) return reply(friend);
-    if (payload) return reply(friend);
-    return reply(state("farm", 1, { orders: [{
+    if (path.includes("/friends/")) return reply(friend());
+    if (path.endsWith("/actions") && payload) watered = true;
+    return reply(state("farm", watered ? 2 : 1, {
+      assistance: { points: watered ? 1 : 0, todayPoints: watered ? 4 : 3, dailyLimit: 5 }, orders: [{
       orderId: "order-1", name: "Quán ăn", items: [{ cropId: "radish", quantity: 2 }], rewardGold: 10,
     }] }));
   });
@@ -195,12 +207,16 @@ test("farm visits use preview and visit routes, and available help stays scoped 
     assert.doesNotMatch(ui.host.innerHTML, /<img/);
     await ui.click("visit", "friend-1");
     const route = "/api/games/gardens/farm/friends/friend-1";
+    const visit = ui.requests.find(call => call.path === route + "/visit" && call.method === "POST");
+    assert.deepEqual(visit.payload, {});
+    assert.match(ui.host.innerHTML, /Tưới hộ/);
+    assert.match(ui.host.innerHTML, /2\/5 \(UTC\)/);
+    await ui.click("water_friend", "1");
     assert.ok(ui.requests.some(call => call.path === route && call.method === "GET"));
-    assert.ok(ui.requests.some(call => call.path === route + "/visit" && call.method === "POST"));
-    assert.match(ui.host.innerHTML, /Tưới hộ.+Thu hoạch hộ/s);
-    await ui.click("friend-water", "1");
+    assert.match(ui.host.innerHTML, /1\/5 \(UTC\)/);
+    assert.match(ui.host.innerHTML, /data-garden="harvest_friend" data-key="1" disabled/);
     assert.deepEqual(ui.requests.find(call => call.path.endsWith("/actions")).payload, {
-      action: "water", slotId: 1, jobId: "friend-job", targetUserId: "friend-1", requestId: "request-1",
+      action: "water_friend", slotId: 1, jobId: "friend-job", targetUserId: "friend-1", requestId: "request-1",
     });
     await ui.click("home");
     assert.match(ui.host.innerHTML, /Vườn của bạn/);
@@ -234,6 +250,166 @@ test("sky garden displays ordered tiers, pot details and weekly friend scores", 
       { action: "catch-bug", slotId: 1, jobId: "m1", requestId: "request-1" },
       { action: "upgrade-pot", slotId: 2, requestId: "request-2" },
     ]);
+  } finally {
+    dispose();
+  }
+});
+
+test("social settings, direct and group invites, and completed milestones use their own payloads", async () => {
+  const privacy = { allowFriendVisit: true, allowFriendHelpHarvest: true, gardenPushEnabled: false };
+  let revision = 1;
+  const ui = browser(({ path, payload }) => {
+    if (path === "/api/friends") return reply({ users: [{ id: "friend", name: "Bạn" }] });
+    if (path === "/api/groups") return reply({ groups: [{ id: "group", name: "<Nhóm>" }] });
+    if (path.endsWith("/invite")) return reply({ messageId: "message", deepLink: "/games/farm?visit=self" }, 201);
+    if (path.endsWith("/share")) return payload.milestoneId === "first_harvest"
+      ? reply({ code: "GARDEN_MILESTONE_NOT_ACHIEVED", error: "Bạn chưa đạt mốc thành tích này." }, 403)
+      : reply({ id: "post", milestoneId: payload.milestoneId }, 201);
+    if (path.endsWith("/actions")) {
+      revision++;
+      privacy.allowFriendVisit = payload.allowFriendVisit;
+      privacy.allowFriendHelpHarvest = payload.allowFriendHelpHarvest;
+      privacy.gardenPushEnabled = payload.gardenPushEnabled;
+    }
+    return reply(state("farm", revision, {
+      privacy: { ...privacy }, assistance: { points: 1, todayPoints: 1, dailyLimit: 5 },
+      orders: [{ orderId: "market_radish", fulfilled: true }],
+    }));
+  });
+  const dispose = mountGarden(ui.host, "farm", ui.options);
+  try {
+    await flush();
+    assert.match(ui.host.innerHTML, /Nhận thông báo khu vườn/);
+    assert.match(ui.host.innerHTML, /&lt;Nhóm&gt;/);
+    assert.match(ui.host.innerHTML, /value="first_help"/);
+    assert.match(ui.host.innerHTML, /value="first_order"/);
+    assert.doesNotMatch(ui.host.innerHTML, /sky_tier_2/);
+    ui.social.set("invite-user", "friend");
+    ui.social.set("invite-group", "group");
+    ui.social.set("share", "first_order");
+    await ui.click("invite-user");
+    assert.match(ui.host.innerHTML, /Đã gửi lời mời qua Chat/);
+    await ui.click("invite-group");
+    await ui.click("share");
+    assert.match(ui.host.innerHTML, /Đã chia sẻ thành tích lên Feed/);
+    ui.social.set("share", "first_harvest");
+    await ui.click("share");
+    assert.match(ui.host.innerHTML, /Bạn chưa đạt mốc thành tích này/);
+    assert.doesNotMatch(ui.host.innerHTML, /Đã chia sẻ thành tích lên Feed/);
+    for (const [field, checked] of Object.entries({
+      allowFriendVisit: false, allowFriendHelpHarvest: false, gardenPushEnabled: true,
+    })) ui.privacy.push({ dataset: { privacy: field }, checked });
+    await ui.click("privacy");
+    assert.match(ui.host.innerHTML, /Đã lưu quyền riêng tư vườn/);
+    assert.match(ui.host.innerHTML, /data-garden="invite-user" data-key="" disabled/);
+    assert.deepEqual(ui.requests.filter(call => call.method === "POST").map(({ path, payload }) =>
+      [path.split("/").at(-1), payload]), [
+      ["invite", { targetUserId: "friend" }],
+      ["invite", { groupId: "group" }],
+      ["share", { milestoneId: "first_order" }],
+      ["share", { milestoneId: "first_harvest" }],
+      ["actions", { action: "update_privacy", requestId: "request-1",
+        allowFriendVisit: false, allowFriendHelpHarvest: false, gardenPushEnabled: true }],
+    ]);
+  } finally {
+    dispose();
+  }
+});
+
+test("a sky deep link supports catching bugs and harvesting for the owner until the cap", async () => {
+  let helped = 0;
+  const ui = browser(({ path, payload }) => {
+    if (path === "/api/friends") return reply({ users: [] });
+    if (path === "/api/groups") return reply({ groups: [] });
+    if (path.includes("/friends/")) return reply(state("sky-garden", helped + 1, {
+      userId: "pal", allowFriendHelpHarvest: true, slots: [
+        { slotId: 1, job: { jobId: "buggy", cropId: "cloudberry", hasBug: !helped, readyAtMs: 12_000 } },
+        { slotId: 2, job: helped === 2 ? null : {
+          jobId: "ripe", cropId: "cloudberry", wateredAtMs: 8_000, readyAtMs: 9_000,
+        } },
+      ],
+    }));
+    if (path.endsWith("/actions")) helped++;
+    return reply(state("sky-garden", helped + 1, {
+      assistance: { points: helped, todayPoints: helped + 3, dailyCap: 5 },
+      slots: [{ slotId: 3, tier: 2, job: null }],
+      privacy: { allowFriendVisit: true, allowFriendHelpHarvest: true },
+    }));
+  });
+  const previousLocation = globalThis.location;
+  globalThis.location = new URL("https://kinnect.example/games/sky-garden?visit=pal");
+  const dispose = await openGardenGame(ui.host, "sky-garden", ui.options);
+  try {
+    await flush();
+    assert.match(ui.host.innerHTML, /Bắt bọ hộ/);
+    assert.match(ui.host.innerHTML, /Thu hoạch hộ sẽ đưa nông sản vào kho của chủ vườn/);
+    await ui.click("catch_bug_friend", "1");
+    await ui.click("harvest_friend", "2");
+    assert.match(ui.host.innerHTML, /Nông sản đã vào kho của chủ vườn/);
+    assert.match(ui.host.innerHTML, /0\/5 \(UTC\)/);
+    assert.match(ui.host.innerHTML, /data-garden="water_friend" data-key="1" disabled/);
+    assert.deepEqual(ui.requests.filter(call => call.method === "POST").map(call => call.payload), [
+      {},
+      { action: "catch_bug_friend", slotId: 1, jobId: "buggy", targetUserId: "pal", requestId: "request-1" },
+      { action: "harvest_friend", slotId: 2, jobId: "ripe", targetUserId: "pal", requestId: "request-2" },
+    ]);
+    await ui.click("home");
+    assert.match(ui.host.innerHTML, /value="sky_tier_2"/);
+    assert.doesNotMatch(ui.host.innerHTML, /data-privacy="gardenPushEnabled"/);
+  } finally {
+    dispose();
+    if (previousLocation === undefined) delete globalThis.location;
+    else globalThis.location = previousLocation;
+  }
+});
+
+for (const status of [403, 404]) {
+  test(`deep links show an actionable access error for ${status}`, async () => {
+    const ui = browser(({ path }) => {
+      if (path.includes("/friends/pal")) return reply({ error: "Unavailable" }, status);
+      if (path === "/api/friends") return reply({ users: [] });
+      if (path === "/api/groups") return reply({ groups: [] });
+      return reply(state("farm", 1));
+    });
+    const dispose = mountGarden(ui.host, "farm", { ...ui.options, visit: "pal" });
+    try {
+      await flush();
+      assert.match(ui.host.innerHTML, /role="alert".*kết bạn, chặn hoặc quyền ghé vườn/);
+      assert.doesNotMatch(ui.host.innerHTML, /garden-slot/);
+      await ui.click("home");
+      assert.match(ui.host.innerHTML, /Vườn của bạn/);
+    } finally {
+      dispose();
+    }
+  });
+}
+
+test("friend harvest permission changes and access revocation remove stale controls", async () => {
+  let status = 403;
+  const ui = browser(({ path }) => {
+    if (path === "/api/friends") return reply({ users: [] });
+    if (path === "/api/groups") return reply({ groups: [] });
+    if (path.endsWith("/actions")) return status === 403
+      ? reply({ code: "GARDEN_FRIEND_HARVEST_DISABLED", error: "Chủ vườn đã tắt quyền thu hoạch hộ." }, 403)
+      : reply({ code: "GARDEN_FRIEND_NOT_FOUND", error: "Unavailable" }, 404);
+    if (path.includes("/friends/")) return reply(state("farm", 1, {
+      userId: "pal", allowFriendHelpHarvest: true, slots: [
+        { slotId: 1, job: { jobId: "ripe", cropId: "radish", wateredAtMs: 8_000, readyAtMs: 9_000 } },
+        { slotId: 2, job: { jobId: "dry", cropId: "radish", readyAtMs: 12_000 } },
+      ],
+    }));
+    return reply(state("farm", 1));
+  });
+  const dispose = mountGarden(ui.host, "farm", { ...ui.options, visit: "pal" });
+  try {
+    await flush();
+    await ui.click("harvest_friend", "1");
+    assert.match(ui.host.innerHTML, /Chủ vườn đã tắt quyền thu hoạch hộ/);
+    assert.doesNotMatch(ui.host.innerHTML, /data-garden="harvest_friend"/);
+    status = 404;
+    await ui.click("water_friend", "2");
+    assert.match(ui.host.innerHTML, /Không thể ghé vườn này/);
+    assert.doesNotMatch(ui.host.innerHTML, /garden-slot/);
   } finally {
     dispose();
   }

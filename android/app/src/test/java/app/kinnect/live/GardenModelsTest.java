@@ -87,6 +87,68 @@ public class GardenModelsTest {
     assertNull(friend.slots.get(0).pot);
   }
 
+  @Test public void readsPrivacyQuotaAndMilestonesFromOwnSnapshot() throws Exception {
+    GardenModels.Snapshot own = snapshot("{\"gameId\":\"farm\",\"revision\":4,\"serverNowMs\":1500,\"slots\":[],"
+        + "\"privacy\":{\"allowFriendVisit\":false,\"allowFriendHelpHarvest\":true,\"gardenPushEnabled\":false},"
+        + "\"assistance\":{\"points\":10,\"todayPoints\":3,\"dailyLimit\":5},"
+        + "\"orders\":[{\"orderId\":\"market_radish\",\"fulfilled\":true}]}");
+    assertFalse(own.privacy.allowFriendVisit);
+    assertTrue(own.privacy.allowFriendHelpHarvest);
+    assertEquals(Boolean.FALSE, own.privacy.gardenPushEnabled);
+    assertEquals(10, own.assistance.points);
+    assertEquals(2, own.assistance.remaining());
+    assertEquals(5, own.assistance.dailyCap);
+    assertEquals("first_harvest", own.milestones().get(0).id);
+    assertEquals("first_help", own.milestones().get(1).id);
+    assertEquals("first_order", own.milestones().get(2).id);
+
+    GardenModels.Snapshot sky = snapshot("{\"gameId\":\"sky-garden\",\"revision\":5,\"serverNowMs\":1500,\"slots\":[{\"slotId\":3,\"job\":null}],"
+        + "\"privacy\":{\"allowFriendVisit\":true,\"allowFriendHelpHarvest\":false},"
+        + "\"assistance\":{\"points\":0,\"todayPoints\":6,\"dailyCap\":5}}");
+    assertNull(sky.privacy.gardenPushEnabled);
+    assertEquals(0, sky.assistance.remaining());
+    assertEquals("sky_tier_2", sky.milestones().get(1).id);
+  }
+
+  @Test public void friendHelpAndPrivacyCommandsMatchSocialContract() throws Exception {
+    GardenModels.Snapshot friend = snapshot("{\"gameId\":\"sky-garden\",\"userId\":\"pal\",\"revision\":4,\"serverNowMs\":1500,"
+        + "\"allowFriendHelpHarvest\":true,\"slots\":[{\"slotId\":3,\"job\":{"
+        + "\"jobId\":\"pal-crop\",\"cropId\":\"cloudberry\",\"plantedAtMs\":1000,\"readyAtMs\":1500,"
+        + "\"wateredAtMs\":1100,\"hasBug\":true}}]}");
+    assertTrue(friend.allowFriendHelpHarvest);
+    assertNull(friend.assistance);
+    GardenModels.Slot slot = friend.slots.get(0);
+    for (String action : new String[]{"water_friend", "catch_bug_friend", "harvest_friend"}) {
+      GardenApiClient.Command help = GardenApiClient.Command.help(action, friend.userId, slot);
+      JSONObject payload = help.payload();
+      assertEquals(5, payload.length());
+      assertEquals(action, payload.getString("action"));
+      assertEquals(3, payload.getInt("slotId"));
+      assertEquals("pal-crop", payload.getString("jobId"));
+      assertEquals("pal", payload.getString("targetUserId"));
+      assertEquals(payload.getString("requestId"), help.payload().getString("requestId"));
+    }
+    JSONObject minimal = GardenApiClient.Command.privacy(false, true, null).payload();
+    assertEquals("update_privacy", minimal.getString("action"));
+    assertFalse(minimal.getBoolean("allowFriendVisit"));
+    assertTrue(minimal.getBoolean("allowFriendHelpHarvest"));
+    assertFalse(minimal.has("gardenPushEnabled"));
+    assertFalse(GardenApiClient.Command.privacy(true, true, false).payload().getBoolean("gardenPushEnabled"));
+  }
+
+  @Test public void opensValidatedGardenLinksFromChat() {
+    String origin = "https://kinnect.io.vn";
+    GardenModels.VisitLink link = GardenModels.VisitLink.fromMessage(
+        "Mời bạn ghé vườn!\nhttps://kinnect.io.vn/games/sky-garden?visit=pal_1", origin);
+    assertEquals(GardenModels.SKY, link.gameId);
+    assertEquals("pal_1", link.userId);
+    assertEquals(GardenModels.FARM, GardenModels.VisitLink.parse("/games/farm?visit=pal", origin).gameId);
+    assertNull(GardenModels.VisitLink.parse("https://other.test/games/farm?visit=pal", origin));
+    assertNull(GardenModels.VisitLink.parse("/games/farm?visit=pal%2Fbad", origin));
+    assertNull(GardenModels.VisitLink.parse("/games/farm?visit=pal&visit=other", origin));
+    assertNull(GardenModels.VisitLink.parse("/games/invalid?visit=pal", origin));
+  }
+
   @Test public void countdownUsesElapsedTimeAcrossWallClockChanges() {
     class DeviceClock {
       long elapsed = 50_000;

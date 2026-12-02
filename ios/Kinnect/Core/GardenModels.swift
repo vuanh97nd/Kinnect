@@ -10,6 +10,59 @@ enum GardenGame: String, Codable, CaseIterable, Identifiable {
     var starterCrop: String { self == .farm ? "radish" : "cloudberry" }
 }
 
+struct GardenVisitLink {
+    let game: GardenGame
+    let userId: String
+
+    static func validUserId(_ userId: String) -> Bool {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_")
+        return (1...96).contains(userId.utf8.count) && userId.unicodeScalars.allSatisfy(allowed.contains)
+    }
+
+    init?(link: String, origin: String) {
+        guard let components = URLComponents(string: link.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let server = URLComponents(string: origin) else { return nil }
+        let path = components.percentEncodedPath.split(separator: "/")
+        let gameId: String
+        if components.scheme == "kinnect", components.host == "games", path.count == 1 {
+            gameId = String(path[0])
+        } else if path.count == 2, path[0] == "games", components.path.hasPrefix("/") {
+            if components.scheme != nil || components.host != nil {
+                guard let host = components.host, let serverHost = server.host,
+                      host.caseInsensitiveCompare(serverHost) == .orderedSame,
+                      components.scheme == server.scheme, components.port == server.port,
+                      components.user == nil, components.password == nil else { return nil }
+            }
+            gameId = String(path[1])
+        } else { return nil }
+        let ids = components.queryItems?.filter { $0.name == "visit" } ?? []
+        guard let game = GardenGame(rawValue: gameId), ids.count == 1,
+              let userId = ids.first?.value, Self.validUserId(userId) else { return nil }
+        self.game = game
+        self.userId = userId
+    }
+}
+
+struct GardenPrivacy: Codable {
+    var allowFriendVisit: Bool
+    var allowFriendHelpHarvest: Bool
+    var gardenPushEnabled: Bool?
+}
+
+struct GardenAssistance: Codable {
+    let points: Int
+    let todayPoints: Int
+    let dailyLimit: Int?
+    let dailyCap: Int?
+
+    var cap: Int? { dailyLimit ?? dailyCap }
+    var remaining: Int? { cap.map { max(0, $0 - todayPoints) } }
+    var label: String? {
+        guard let remaining, let cap else { return nil }
+        return "Lượt trợ giúp còn lại hôm nay: \(remaining)/\(cap) (UTC)"
+    }
+}
+
 struct GardenSnapshot: Codable {
     let gameId: GardenGame
     let userId: String?
@@ -25,17 +78,46 @@ struct GardenSnapshot: Codable {
     let tiers: [GardenTier]?
     let bugBonusYield: Int?
     let visited: Bool?
+    let privacy: GardenPrivacy?
+    let assistance: GardenAssistance?
+    let allowFriendHelpHarvest: Bool?
 
     enum CodingKeys: String, CodingKey {
         case gameId, userId, version, serverNowMs, slots, inventory, xp
         case seedShop, stations, orders, tiers, bugBonusYield, visited
+        case privacy, assistance, allowFriendHelpHarvest
         case reportedRevision = "revision"
     }
 
     var revision: Int64 { reportedRevision ?? version ?? -1 }
 
+    var milestones: [GardenMilestone] {
+        var result: [GardenMilestone] = [.firstHarvest]
+        if (assistance?.points ?? 0) > 0 { result.append(.firstHelp) }
+        if orders?.contains(where: { $0.fulfilled == true }) == true { result.append(.firstOrder) }
+        if gameId == .skyGarden, slots.contains(where: { $0.id == 3 }) { result.append(.skyTierTwo) }
+        return result
+    }
+
     func quantity(_ itemId: String) -> Int64 {
         inventory?.first(where: { $0.itemId == itemId })?.quantity ?? 0
+    }
+}
+
+enum GardenMilestone: String, Identifiable {
+    case firstHarvest = "first_harvest"
+    case firstHelp = "first_help"
+    case firstOrder = "first_order"
+    case skyTierTwo = "sky_tier_2"
+
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .firstHarvest: return "Vụ thu hoạch đầu tiên"
+        case .firstHelp: return "Lần đầu giúp bạn bè"
+        case .firstOrder: return "Đơn hàng đầu tiên"
+        case .skyTierTwo: return "Tầng mây thứ hai"
+        }
     }
 }
 
@@ -229,6 +311,10 @@ struct GardenCommand: Encodable {
         case catchBug = "catch_bug"
         case unlockTier = "unlock_tier"
         case upgradePot = "upgrade_pot"
+        case waterFriend = "water_friend"
+        case catchBugFriend = "catch_bug_friend"
+        case harvestFriend = "harvest_friend"
+        case updatePrivacy = "update_privacy"
     }
 
     let requestId = UUID().uuidString
@@ -238,14 +324,23 @@ struct GardenCommand: Encodable {
     let jobId: String?
     let orderId: String?
     let tier: Int?
+    let targetUserId: String?
+    let allowFriendVisit: Bool?
+    let allowFriendHelpHarvest: Bool?
+    let gardenPushEnabled: Bool?
 
     init(_ action: Action, slotId: Int? = nil, cropId: String? = nil, jobId: String? = nil,
-         orderId: String? = nil, tier: Int? = nil) {
+         orderId: String? = nil, tier: Int? = nil, targetUserId: String? = nil,
+         privacy: GardenPrivacy? = nil) {
         self.action = action
         self.slotId = slotId
         self.cropId = cropId
         self.jobId = jobId
         self.orderId = orderId
         self.tier = tier
+        self.targetUserId = targetUserId
+        allowFriendVisit = privacy?.allowFriendVisit
+        allowFriendHelpHarvest = privacy?.allowFriendHelpHarvest
+        gardenPushEnabled = privacy?.gardenPushEnabled
     }
 }
