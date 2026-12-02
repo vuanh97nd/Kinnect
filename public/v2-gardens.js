@@ -1,0 +1,403 @@
+const games = {
+  farm: { name: "Nông Trại", icon: "🌾" },
+  "sky-garden": { name: "Khu Vườn Trên Mây", icon: "☁️" },
+};
+const crops = {
+  radish: { name: "Củ cải", icon: "🌱" },
+  cloudberry: { name: "Quả mây", icon: "🫐" },
+};
+const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({
+  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+})[ch]);
+const cropName = id => Object.hasOwn(crops, id) ? crops[id].name : id;
+const revisionOf = state => state?.revision ?? state?.version;
+const validRevision = value => Number.isSafeInteger(value) && value >= 0;
+const number = value => Number(value ?? 0).toLocaleString("vi-VN");
+
+function loadStyles(document) {
+  if (document.getElementById("kn-gardens-css")) return;
+  const link = document.createElement("link");
+  link.id = "kn-gardens-css";
+  link.rel = "stylesheet";
+  link.href = "/v2-gardens.css";
+  link.addEventListener("error", () => link.remove(), { once: true });
+  document.head.appendChild(link);
+}
+
+function snapshot(data, previous, now, minimum = 0) {
+  const revision = revisionOf(data);
+  if (!validRevision(revision) || revision < minimum || !Number.isFinite(data.serverNowMs) ||
+      !Array.isArray(data.slots)) return previous;
+  if (previous && (revision < revisionOf(previous.data) ||
+      (revision === revisionOf(previous.data) && data.serverNowMs <= previous.data.serverNowMs))) return previous;
+  const lastTime = previous ? serverTime(previous, now) : 0;
+  return { data, clock: now, serverNowMs: Math.max(data.serverNowMs, lastTime) };
+}
+
+function serverTime(state, now) {
+  return state.serverNowMs + Math.max(0, now - state.clock);
+}
+
+function countdown(readyAtMs, now) {
+  if (!Number.isFinite(readyAtMs)) return "Đang lớn";
+  const seconds = Math.max(0, Math.ceil((readyAtMs - now) / 1000));
+  if (!seconds) return "Đã chín";
+  const wholeMinutes = Math.floor(seconds / 60);
+  const hours = Math.floor(wholeMinutes / 60);
+  const minutes = hours ? wholeMinutes % 60 : wholeMinutes;
+  const time = `${minutes}:${String(seconds % 60).padStart(2, "0")}`;
+  return hours ? `${hours}:${time.padStart(5, "0")}` : time;
+}
+
+function button(label, command, key = "", disabled = false) {
+  return `<button type="button" data-garden="${command}" data-key="${esc(key)}"${disabled ? " disabled" : ""}>${esc(label)}</button>`;
+}
+
+function inventory(data) {
+  const items = data.inventory ?? [];
+  const list = prefix => items.filter(item => item.itemId.startsWith(prefix) && item.quantity > 0)
+    .map(item => `${esc(cropName(item.itemId.slice(prefix.length)))} × ${number(item.quantity)}`).join(", ") || "Trống";
+  return `<section class="garden-panel"><h3>Kho đồ</h3><dl class="garden-inventory">
+    <div><dt>Hạt giống</dt><dd>${list("seed:")}</dd></div>
+    <div><dt>Nông sản</dt><dd>${list("crop:")}</dd></div>
+    <div><dt>Vàng trong game</dt><dd>${number(items.find(item => item.itemId === "gold")?.quantity)}</dd></div>
+  </dl></section>`;
+}
+
+function renderOrders(orders, busy) {
+  return `<section class="garden-panel"><h3>Đơn hàng NPC</h3>${orders?.length
+    ? `<ul class="garden-list">${orders.map(order => `<li><div><strong>${esc(order.name || "Đơn hàng")}</strong>
+        <p>${(order.items ?? []).map(item => `${esc(cropName(item.cropId))} × ${number(item.quantity)}`).join(", ")}
+        · ${number(order.rewardGold)} vàng</p></div>
+        ${button("Giao hàng", "fulfill-order", order.orderId, busy || !order.canFulfill)}</li>`).join("")}</ul>`
+    : `<p>${orders ? "Chưa có đơn hàng." : "Đơn hàng chưa mở."}</p>`}</section>`;
+}
+
+function renderSlot(slot, { sky, friend, busy, seeds, now }) {
+  const { slotId, job, pot } = slot;
+  const ready = job && countdown(job.readyAtMs, now);
+  const cropIcon = job ? (Object.hasOwn(crops, job.cropId) ? crops[job.cropId].icon : "🌿") : (sky ? "🪴" : "▫");
+  let controls = "";
+  if (!job && !friend && seeds.length) {
+    controls = `<div class="garden-plant"><label>Hạt giống
+      <select data-seeds="${esc(slotId)}"${busy ? " disabled" : ""}>${seeds.map(seed =>
+        `<option value="${esc(seed.cropId)}">${esc(cropName(seed.cropId))} × ${number(seed.quantity)}</option>`).join("")}</select>
+      </label>${button(sky ? "Trồng" : "Gieo hạt", "plant", slotId, busy)}</div>`;
+  } else if (job && friend) {
+    if (slot.canWater) controls += button("Tưới hộ", "friend-water", slotId, busy);
+    if (slot.canHarvest) controls += button("Thu hoạch hộ", "friend-harvest", slotId, busy);
+  } else if (job) {
+    if (job.wateredAtMs == null) controls += button("Tưới nước", "water", slotId, busy);
+    controls += button("Thu hoạch", "harvest", slotId, busy || !(job.readyAtMs <= now) || job.wateredAtMs == null);
+    if (sky && job.hasBug) controls += button("Bắt bọ", "catch-bug", slotId, busy);
+  }
+  if (sky && !friend && pot?.canUpgrade) controls += button("Nâng cấp chậu", "upgrade-pot", slotId, busy);
+
+  return `<article class="garden-slot">
+    <header><span class="garden-crop" aria-hidden="true">${cropIcon}</span><div>
+      <h4>${sky ? "Chậu" : "Ô đất"} ${esc(slotId)}</h4>
+      <p>${job ? esc(cropName(job.cropId)) : "Đang trống"}</p></div>
+    </header>
+    ${sky ? `<dl class="garden-pot"><div><dt>Phẩm chất</dt><dd>${esc(pot?.qualityLabel ?? pot?.quality ?? "Chưa công bố")}</dd></div>
+      <div><dt>Hiệu ứng</dt><dd>${esc(pot?.effectLabel ?? "Chưa công bố")}</dd></div></dl>` : ""}
+    ${job ? `<p class="garden-progress"><span data-countdown="${esc(slotId)}">${ready}</span>
+      <span>${job.hasBug && sky ? "Có bọ · " : ""}${job.wateredAtMs == null ? "Cần tưới nước" : "Đã tưới"}</span></p>` : ""}
+    ${!job && !friend && !seeds.length ? "<p>Kho đã hết hạt giống.</p>" : ""}
+    ${controls ? `<div class="garden-controls">${controls}</div>` : ""}
+  </article>`;
+}
+
+function renderBoard(state, context) {
+  const { data } = state;
+  const seeds = (data.inventory ?? []).filter(item => item.itemId.startsWith("seed:") && item.quantity > 0)
+    .map(item => ({ cropId: item.itemId.slice(5), quantity: item.quantity }));
+  const slot = value => renderSlot(value, { ...context, seeds });
+  if (!data.slots.length) return "<p>Khu vườn chưa có chỗ trồng.</p>";
+  if (!context.sky) return `<div class="garden-grid">${data.slots.map(slot).join("")}</div>`;
+
+  const tiers = new Map();
+  for (const item of data.slots) {
+    const tier = item.tier ?? item.slotId;
+    if (!tiers.has(tier)) tiers.set(tier, []);
+    tiers.get(tier).push(item);
+  }
+  return `<div class="garden-tiers">${Array.from(tiers).sort(([a], [b]) => a - b).map(([tier, slots]) =>
+    `<section class="garden-tier"><h3>Tầng mây ${esc(tier)}</h3><div class="garden-grid">${slots.map(slot).join("")}</div></section>`).join("")}</div>`;
+}
+
+function renderLeaderboard(board, people, myId) {
+  return `<section class="garden-panel"><h3>Xếp hạng tuần · Bạn bè</h3>
+    ${board?.entries?.length ? `<ol class="garden-list garden-ranks">${board.entries.map(entry =>
+      `<li><span class="garden-rank">${number(entry.rank)}</span>
+        <strong>${esc(entry.userId === myId ? "Bạn" : people.get(entry.userId) ?? entry.name ?? entry.userId)}</strong>
+        <span>${number(entry.score)} điểm</span></li>`).join("")}</ol>`
+      : `<p>${board ? "Chưa có điểm trong tuần này." : "Chưa tải được bảng xếp hạng."}</p>`}</section>`;
+}
+
+/** Mount one garden for the active game. The returned function releases its resources. */
+export function mountGarden(host, gameId, options = {}) {
+  if (!Object.hasOwn(games, gameId)) throw new RangeError("Unknown garden game");
+  const game = games[gameId];
+  const sky = gameId === "sky-garden";
+  const base = `/api/games/gardens/${gameId}`;
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const now = options.now ?? (() => performance.now());
+  const request = options.fetch ?? globalThis.fetch;
+  const newId = options.newRequestId ?? (() => globalThis.crypto.randomUUID());
+  const people = new Map();
+  let own, friend, leaderboard, activeFriend, socket, reconnectTimer;
+  let error = "", notice = "", busy = false, loading = true, failedMutation;
+  let revision = 0, refreshTask, refreshQueued = false, reconnectDelay = 1000;
+  let friendsUnavailable = false;
+
+  if (options.signal?.aborted) return () => {};
+  loadStyles(host.ownerDocument);
+
+  async function api(path, body) {
+    const response = await request(path, {
+      signal, credentials: "same-origin", cache: "no-store",
+      ...(body === undefined ? {} : {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      }),
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok || !data) {
+      if (response.status === 401 && !signal.aborted) options.onAuthExpired?.();
+      const failure = new Error(data?.error || "Không kết nối được với khu vườn.");
+      failure.status = response.ok ? 0 : response.status;
+      throw failure;
+    }
+    return data;
+  }
+
+  function render() {
+    if (signal.aborted) return;
+    const selected = activeFriend ? friend : own;
+    host.innerHTML = `<section class="garden-game garden-${gameId}" aria-label="${game.name}">
+      <header class="garden-banner"><div><h2>${game.name}</h2>
+        <p>${activeFriend ? esc(people.get(activeFriend) ?? activeFriend) : "Vườn của bạn"}</p></div>
+        <span aria-hidden="true">${game.icon}</span></header>
+      ${activeFriend ? button("Về vườn của bạn", "home", "", busy) : ""}
+      ${error ? `<div class="garden-error"><p role="alert">${esc(error)}</p>
+        ${button(failedMutation ? "Thử lại thao tác" : "Tải lại", "retry", "", busy)}
+        ${failedMutation ? button("Bỏ qua", "dismiss", "", busy) : ""}</div>` : ""}
+      ${notice ? `<p class="garden-notice" role="status">${esc(notice)}</p>` : ""}
+      ${selected ? renderBoard(selected, { sky, friend: !!activeFriend, busy: busy || !!failedMutation, now: serverTime(selected, now()) })
+        : (loading || busy ? '<p role="status">Đang tải khu vườn…</p>' : "")}
+      ${!activeFriend && own ? `<div class="garden-panels">${inventory(own.data)}
+        ${sky ? renderLeaderboard(leaderboard, people, options.me?.id) : renderOrders(own.data.orders, busy || !!failedMutation)}
+        ${sky ? "" : `<section class="garden-panel"><h3>Nông trại bạn bè</h3>
+          ${people.size ? `<ul class="garden-list">${Array.from(people, ([id, name]) => `<li><strong>${esc(name)}</strong>
+            ${button("Ghé nông trại", "visit", id, busy || !!failedMutation)}</li>`).join("")}</ul>`
+            : `<p>${friendsUnavailable ? "Chưa tải được danh sách bạn bè." : "Chưa có bạn bè để ghé thăm."}</p>`}</section>`}
+      </div>` : ""}</section>`;
+  }
+
+  function syncTime() {
+    const selected = activeFriend ? friend : own;
+    if (!selected) return;
+    const time = serverTime(selected, now());
+    const slots = new Map(selected.data.slots.map(slot => [String(slot.slotId), slot]));
+    for (const label of host.querySelectorAll("[data-countdown]")) {
+      const value = countdown(slots.get(label.dataset.countdown)?.job?.readyAtMs, time);
+      if (label.textContent !== value) label.textContent = value;
+    }
+    for (const action of host.querySelectorAll('[data-garden="harvest"]')) {
+      const job = slots.get(action.dataset.key)?.job;
+      action.disabled = busy || !!failedMutation || job?.wateredAtMs == null || !(job.readyAtMs <= time);
+    }
+  }
+
+  function updateOwn(data) {
+    if (signal.aborted || data.gameId !== gameId) return false;
+    own = snapshot(data, own, now(), revision);
+    revision = Math.max(revision, revisionOf(own?.data) ?? 0);
+    return !!own && revisionOf(data) >= revision && revisionOf(own.data) === revision;
+  }
+
+  function refresh() {
+    if (signal.aborted) return;
+    refreshQueued = true;
+    if (refreshTask) return refreshTask;
+    refreshTask = (async () => {
+      while (refreshQueued && !signal.aborted) {
+        refreshQueued = false;
+        try {
+          const current = updateOwn(await api(base + "/me"));
+          if (!current && !refreshQueued && !failedMutation) error = "Dữ liệu vườn đang đồng bộ. Vui lòng tải lại.";
+        } catch (failure) {
+          if (!signal.aborted && !failedMutation) error = failure.message;
+        }
+      }
+      loading = false;
+      render();
+    })().finally(() => { refreshTask = null; });
+    return refreshTask;
+  }
+
+  async function loadPeople() {
+    try {
+      const data = await api("/api/friends");
+      if (signal.aborted) return;
+      people.clear();
+      for (const user of data.users ?? []) people.set(user.id, user.name || user.username || user.id);
+      friendsUnavailable = false;
+    } catch {
+      friendsUnavailable = true;
+    }
+    render();
+  }
+
+  async function loadLeaderboard() {
+    try {
+      const data = await api(base + "/leaderboard?scope=friends");
+      if (!leaderboard || data.serverNowMs >= leaderboard.serverNowMs) leaderboard = data;
+    } catch {
+      // Keep the last loaded standings if a refresh fails.
+    }
+    render();
+  }
+
+  function onMessage(event) {
+    let data;
+    try { data = JSON.parse(event.data); } catch { return; }
+    const incoming = revisionOf(data);
+    if (data?.type !== "garden-updated" || data.gameId !== gameId || !validRevision(incoming) ||
+        signal.aborted || (data.userId && data.userId !== options.me?.id) ||
+        incoming <= revisionOf(own?.data) || incoming < revision) return;
+    if (incoming === revision && refreshTask) return;
+    revision = incoming;
+    void refresh();
+    if (sky) void loadLeaderboard();
+  }
+
+  function onOpen() {
+    void refresh();
+    if (sky) void loadLeaderboard();
+    reconnectDelay = 1000;
+  }
+
+  function connect() {
+    if (!globalThis.WebSocket || !globalThis.location || signal.aborted) return;
+    const url = new URL("/", location.href);
+    url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+    const connection = socket = new WebSocket(url);
+    connection.addEventListener("open", onOpen, { once: true });
+    connection.addEventListener("message", onMessage);
+    connection.addEventListener("close", event => {
+      connection.removeEventListener("open", onOpen);
+      connection.removeEventListener("message", onMessage);
+      if (signal.aborted) return;
+      if (event.code === 4401) options.onAuthExpired?.();
+      if ([1008, 4401, 4403, 4429].includes(event.code)) return;
+      reconnectTimer = setTimeout(connect, reconnectDelay);
+      reconnectDelay = Math.min(reconnectDelay * 2, 15000);
+    }, { once: true });
+  }
+
+  function friendPath(id) {
+    return base + "/friends/" + encodeURIComponent(id);
+  }
+
+  async function mutate(path, body, message, friendId) {
+    let data;
+    try {
+      data = await api(path, body);
+    } catch (failure) {
+      if (signal.aborted) return;
+      if (!failure.status || failure.status >= 500) failedMutation ??= { path, body, message, friendId };
+      else failedMutation = null;
+      throw failure;
+    }
+    if (signal.aborted) return;
+    failedMutation = null;
+    notice = message;
+    if (friendId) {
+      if (activeFriend === friendId) friend = snapshot(await api(friendPath(friendId)), friend, now());
+      await refresh();
+    } else {
+      if (!updateOwn(data)) await refresh();
+    }
+    if (sky) void loadLeaderboard();
+  }
+
+  async function onClick(event) {
+    const target = event.target.closest?.("button[data-garden]");
+    if (!target || !host.contains(target) || target.disabled || signal.aborted) return;
+    const { garden: command, key } = target.dataset;
+    if (command === "home") {
+      activeFriend = null;
+      friend = null;
+      error = failedMutation ? error : "";
+      notice = "";
+      render();
+      return;
+    }
+    if (busy) return;
+    const selected = activeFriend ? friend : own;
+    const slot = selected?.data.slots.find(item => String(item.slotId) === key);
+    const seed = command === "plant"
+      ? Array.from(host.querySelectorAll("[data-seeds]")).find(el => el.dataset.seeds === key)?.value
+      : undefined;
+    const retry = failedMutation;
+    error = "";
+    notice = "";
+    busy = true;
+    render();
+    try {
+      if (command === "retry" && retry) {
+        await mutate(retry.path, retry.body, retry.message, retry.friendId);
+      } else if (command === "retry" || command === "dismiss") {
+        failedMutation = null;
+        if (activeFriend) friend = snapshot(await api(friendPath(activeFriend)), friend, now());
+        await Promise.all([refresh(), loadPeople(), sky && loadLeaderboard()]);
+      } else if (command === "visit") {
+        const path = friendPath(key);
+        const visited = snapshot(await api(path), null, now());
+        const receipt = await api(path + "/visit", {});
+        friend = snapshot(receipt, visited, now());
+        activeFriend = key;
+      } else if (command === "fulfill-order") {
+        await mutate(base + "/actions", { action: "fulfill-order", orderId: key, requestId: newId() }, "Đã giao đơn hàng.");
+      } else if (slot) {
+        const help = command === "friend-water" || command === "friend-harvest";
+        const action = help ? command.slice("friend-".length) : command;
+        const body = { action, slotId: slot.slotId, requestId: newId() };
+        if (seed) body.cropId = seed;
+        else if (slot.job && action !== "upgrade-pot") body.jobId = slot.job.jobId;
+        if (help) body.targetUserId = activeFriend;
+        await mutate(base + "/actions", body, "Đã cập nhật khu vườn.", help ? activeFriend : null);
+      }
+    } catch (failure) {
+      error = failure.message;
+      if (failure.status === 409) void refresh();
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  render();
+  const timer = setInterval(syncTime, 250);
+  host.addEventListener("click", onClick, { signal });
+  if (options.socket) {
+    options.socket.addEventListener("message", onMessage, { signal });
+    options.socket.addEventListener("open", onOpen, { signal });
+  } else connect();
+  void refresh();
+  void loadPeople();
+  if (sky) void loadLeaderboard();
+
+  function dispose() {
+    if (signal.aborted) return;
+    lifetime.abort();
+    options.signal?.removeEventListener("abort", dispose);
+    clearInterval(timer);
+    clearTimeout(reconnectTimer);
+    socket?.close();
+    host.innerHTML = "";
+  }
+  options.signal?.addEventListener("abort", dispose, { once: true });
+  return dispose;
+}
