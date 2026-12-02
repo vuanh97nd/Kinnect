@@ -75,14 +75,36 @@ final class GardenModels {
       case "radish": return "Củ cải";
       case "carrot": return "Cà rốt";
       case "corn": return "Bắp";
+      case "wheat": return "Lúa mì";
+      case "tomato": return "Cà chua";
+      case "strawberry": return "Dâu tây";
+      case "pumpkin": return "Bí ngô";
+      case "watermelon": return "Dưa hấu";
       case "cloudberry": return "Quả mây";
+      case "sunflower": return "Hoa hướng dương";
+      case "rose": return "Hoa hồng mây";
+      case "lavender": return "Hoa oải hương";
+      case "lotus": return "Hoa sen ngọc";
+      case "starflower": return "Hoa sao đêm";
       default: return cropId;
+    }
+  }
+
+  private static String potName(String quality) {
+    switch (quality) {
+      case "terracotta": return "Đất nung";
+      case "ceramic": return "Gốm";
+      case "silver_cloud": return "Bạc mây";
+      case "jade": return "Ngọc bích";
+      case "golden_paradise": return "Vàng Địa Đàng";
+      default: return quality;
     }
   }
 
   static String itemName(String itemId) {
     if (itemId.startsWith("seed:")) return "Hạt giống · " + cropName(itemId.substring(5));
     if (itemId.startsWith("crop:")) return cropName(itemId.substring(5));
+    if (itemId.startsWith("pot:")) return potName(itemId.substring(4));
     switch (itemId) {
       case "gold": return "Vàng trong game";
       case "xp": return "Kinh nghiệm";
@@ -154,10 +176,15 @@ final class GardenModels {
       if (orders.stream().anyMatch(order -> order.fulfilled)) {
         result.add(new Milestone("first_order", "Đơn hàng đầu tiên"));
       }
-      if (SKY.equals(gameId) && slots.stream().anyMatch(slot -> slot.id == 3)) {
+      if (SKY.equals(gameId) && hasSecondCloudTier()) {
         result.add(new Milestone("sky_tier_2", "Tầng mây thứ hai"));
       }
       return result;
+    }
+
+    private boolean hasSecondCloudTier() {
+      if (cloudTiers.isEmpty()) return slots.stream().anyMatch(slot -> slot.id == 3);
+      return cloudTiers.stream().anyMatch(tier -> tier.number == 2 && tier.unlocked);
     }
 
     long quantity(String itemId) {
@@ -281,7 +308,7 @@ final class GardenModels {
 
     Pot(JSONObject json) {
       quality = json.optString("quality", "");
-      qualityLabel = json.optString("qualityLabel", quality);
+      qualityLabel = json.optString("qualityLabel", potName(quality));
       effectLabel = json.optString("effectLabel", "");
       canUpgrade = json.optBoolean("canUpgrade");
       upgradeCostGold = json.optLong("upgradeCostGold");
