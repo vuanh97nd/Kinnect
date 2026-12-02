@@ -3,6 +3,7 @@ package app.kinnect.live;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.charset.StandardCharsets;
@@ -331,6 +332,34 @@ public class GardenModelsTest {
     assertFalse(GardenActivity.shouldShowTray(GardenModels.FARM, null, slot.id, null));
     assertFalse(GardenActivity.shouldShowTray(GardenModels.FARM, null, 0, slot));
     assertFalse(GardenActivity.shouldShowTray(GardenModels.SKY, null, 0, null));
+  }
+
+  @Test public void nextCloudTierUsesFirstLockedEntryEvenWhenItIsUnaffordable() throws Exception {
+    GardenModels.Snapshot sky = snapshot("{\"gameId\":\"sky-garden\",\"revision\":1,"
+        + "\"serverNowMs\":1000,\"slots\":[],\"tiers\":[{\"tier\":1,\"unlocked\":true},"
+        + "{\"tier\":2,\"costGold\":14,\"canUnlock\":false},{\"tier\":3,\"canUnlock\":true}]}");
+    GardenModels.CloudTier locked = GardenCanvasView.firstLockedTier(sky.cloudTiers);
+    assertSame(sky.cloudTiers.get(1), locked);
+    assertEquals(14, locked.costGold);
+    assertFalse(locked.canUnlock);
+    assertTrue(GardenCanvasView.tierIsLocked(sky.cloudTiers, 2));
+    assertFalse(GardenCanvasView.tierIsLocked(sky.cloudTiers, 1));
+    assertFalse(GardenCanvasView.tierIsLocked(sky.cloudTiers, 4));
+    assertNull(GardenCanvasView.firstLockedTier(sky.cloudTiers.subList(0, 1)));
+    assertNull(GardenCanvasView.firstLockedTier(sky.cloudTiers.subList(0, 0)));
+  }
+
+  @Test public void deliveryAirshipClearsHudOnTallAndShortViewports() {
+    assertEquals(408f, GardenCanvasView.airshipTop(2400, 2.625f, 310), .001f);
+    assertEquals(176f, GardenCanvasView.airshipTop(420, 2f, 170), .001f);
+  }
+
+  @Test public void deliveryAirshipScalesOnNarrowScreensAndCapsOnWideScreens() {
+    assertEquals(99f, GardenCanvasView.airshipSize(300, 2f), .001f);
+    assertEquals(228f, GardenCanvasView.airshipSize(1500, 2f), .001f);
+    assertEquals(0f, GardenCanvasView.airshipSize(0, 2f), .001f);
+    assertEquals(172f, GardenCanvasView.airshipCenterX(300, 2f), .001f);
+    assertEquals(1349.52f, GardenCanvasView.airshipCenterX(1500, 2f), .001f);
   }
 
   private static GardenModels.Snapshot snapshot(String json) throws Exception {
