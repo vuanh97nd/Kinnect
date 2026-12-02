@@ -15,6 +15,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewTreeObserver;
+import android.widget.Button;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -34,6 +35,7 @@ final class GardenCanvasView extends View {
   private static final int INK = 0xff263441;
   private static final int COLUMNS = 2;
   private static final int SCENE_HEIGHT = 86;
+  private static final String EMPTY_BOARD = "Chưa có chỗ trồng";
   private final float density;
   private final int touchSlop;
   private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -149,11 +151,17 @@ final class GardenCanvasView extends View {
       for (GardenModels.Slot slot : snapshot.boardSlots) addCell(slot);
       rows = rowCount(cells.size());
     }
-    setContentDescription(GardenModels.title(snapshot.gameId) + ", " + cells.size()
-        + (sky ? " chậu. Mở danh sách chậu." : " ô. Mở danh sách ô."));
+    setClickable(!cells.isEmpty());
+    setContentDescription(cells.isEmpty() ? EMPTY_BOARD
+        : GardenModels.title(snapshot.gameId) + ", " + cells.size()
+            + (sky ? " chậu. Mở danh sách chậu." : " ô. Mở danh sách ô."));
     layoutBoard(getWidth());
     requestLayout();
     tick();
+  }
+
+  @Override public CharSequence getAccessibilityClassName() {
+    return isClickable() ? Button.class.getName() : super.getAccessibilityClassName();
   }
 
   private void addCell(GardenModels.Slot slot) {
@@ -344,7 +352,7 @@ final class GardenCanvasView extends View {
     }
     if (cells.isEmpty()) {
       round(canvas, dp(8), dp(94), getWidth() - dp(8), dp(129), dp(14), WHITE);
-      label(canvas, "Chưa có chỗ trồng", dp(20), dp(117), 15, accent);
+      label(canvas, EMPTY_BOARD, dp(20), dp(117), 15, accent);
     }
     for (int i = 0; i < cells.size(); i++) drawCell(canvas, cells.get(i));
   }
@@ -835,6 +843,7 @@ final class GardenCanvasView extends View {
   }
 
   @Override public boolean onTouchEvent(MotionEvent event) {
+    if (!isEnabled() || !isClickable()) return super.onTouchEvent(event);
     float x = event.getX();
     float y = event.getY();
     switch (event.getActionMasked()) {

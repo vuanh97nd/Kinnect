@@ -364,12 +364,25 @@ final class GardenModels {
     final String userId, name;
     final int rank;
     final long score;
+    final boolean isMe;
 
     Ranking(JSONObject json) throws JSONException {
       userId = json.getString("userId");
-      name = json.optString("name", userId);
+      String displayName = rankingName(json, "name");
+      String username = rankingName(json, "username");
+      name = !displayName.isEmpty() ? displayName : !username.isEmpty() ? username : userId;
       rank = json.getInt("rank");
       score = json.getLong("score");
+      isMe = json.optBoolean("isMe");
+    }
+
+    String label(String myId) {
+      return isMe || userId.equals(myId) ? name + " (Bạn)" : name;
+    }
+
+    private static String rankingName(JSONObject json, String key) {
+      Object value = json.opt(key);
+      return value instanceof String ? ((String) value).trim() : "";
     }
   }
 

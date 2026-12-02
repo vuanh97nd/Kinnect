@@ -25,6 +25,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   public static final String EXTRA_GAME_ID = "gameId";
   private static final String EXTRA_VISIT = "visit";
   private static final String EXTRA_FRIEND_NAME = "friendName";
+  private static final String EXTRA_MY_ID = "myId";
 
   private final GardenModels.ServerClock clock = new GardenModels.ServerClock(SystemClock::elapsedRealtime);
   private final Set<String> helpedJobs = new HashSet<>();
@@ -47,12 +48,13 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   private boolean readyAllowed;
   private String readyLabel;
 
-  public static Intent intent(Context context, String gameId) {
-    return new Intent(context, GardenActivity.class).putExtra(EXTRA_GAME_ID, gameId);
+  public static Intent intent(Context context, String gameId, String myId) {
+    return new Intent(context, GardenActivity.class).putExtra(EXTRA_GAME_ID, gameId)
+        .putExtra(EXTRA_MY_ID, myId);
   }
 
-  static Intent visitIntent(Context context, GardenModels.VisitLink link) {
-    return intent(context, link.gameId).putExtra(EXTRA_VISIT, link.userId);
+  static Intent visitIntent(Context context, GardenModels.VisitLink link, String myId) {
+    return intent(context, link.gameId, myId).putExtra(EXTRA_VISIT, link.userId);
   }
 
   @Override protected void onCreate(Bundle saved) {
@@ -195,19 +197,22 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     api.me((own, error, status) -> {
       if (gone()) return;
       if (own != null) assistance = own.assistance;
-      if (status == -1 || status == 401) loaded(null, error, status);
-      else done.run();
+      if (status == -1 || status == 401 || GardenApiClient.DISABLED_MESSAGE.equals(error)) {
+        loaded(null, error, status);
+      } else done.run();
     });
   }
 
   private void loaded(GardenModels.Snapshot data, String error, int status) {
     if (gone()) return;
     busy = false;
-    boolean inaccessible = friendId != null && (status == 403 || status == 404);
+    boolean disabled = GardenApiClient.DISABLED_MESSAGE.equals(error);
+    boolean inaccessible = !disabled && friendId != null && (status == 403 || status == 404);
     message = inaccessible ? GardenModels.VISIT_ERROR : error == null ? "" : error;
     if (data != null) accept(data);
-    else if (inaccessible || status == -1 || status == 401) snapshot = null;
-    if (status == -1 || status == 401) assistance = null;
+    else if (disabled || inaccessible || status == -1 || status == 401) snapshot = null;
+    if (disabled || status == -1 || status == 401) assistance = null;
+    if (disabled) pending = null;
     render();
   }
 
@@ -230,6 +235,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     status.setText(message);
     status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
     board.setVisibility(snapshot == null ? View.GONE : View.VISIBLE);
+    board.setEnabled(!busy && pending == null);
     board.show(snapshot, selectedId);
 
     controls.removeAllViews();
@@ -276,7 +282,14 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     String[] labels = new String[slots.size()];
     for (int i = 0; i < slots.size(); i++) {
       GardenModels.Slot slot = slots.get(i);
-      labels[i] = slot.label(isSky()) + " · " + slot.displayName();
+      String label = (isSky() ? "Tầng mây " + slot.tier + " · " : "")
+          + slot.label(isSky()) + " · " + slot.displayName();
+      if (slot.job != null) {
+        label += clock.remainingMs(slot.job.readyAtMs) == 0
+            ? (slot.isCrop() ? " · Đã chín" : " · Đã xong")
+            : (slot.isCrop() ? " · Đang lớn" : " · Đang thực hiện");
+      }
+      labels[i] = label;
     }
     dismissDialog();
     dialog = new AlertDialog.Builder(this, dialogTheme()).setTitle(isSky() ? "Chọn chậu" : "Chọn ô")
@@ -534,8 +547,10 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
       if (!finishLoading(error, status)) return;
       LinearLayout detail = vertical();
       if (rankings.isEmpty()) addText(detail, "Chưa có điểm trong tuần này.", 16, false);
+      String myId = getIntent().getStringExtra(EXTRA_MY_ID);
+      if (snapshot != null && !snapshot.userId.isEmpty()) myId = snapshot.userId;
       for (GardenModels.Ranking rank : rankings) {
-        addText(detail, rank.rank + ". " + rank.name + " · " + rank.score + " điểm", 16, false);
+        addText(detail, rank.rank + ". " + rank.label(myId) + " · " + rank.score + " điểm", 16, false);
       }
       showPanel("Xếp hạng tuần · Bạn bè", detail);
     });
@@ -553,6 +568,10 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
 
   private boolean finishLoading(String error, int status, String success) {
     if (gone()) return false;
+    if (GardenApiClient.DISABLED_MESSAGE.equals(error)) {
+      loaded(null, error, status);
+      return false;
+    }
     busy = false;
     message = error == null ? success : error;
     if (status == -1 || status == 401) snapshot = null;
@@ -580,6 +599,10 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     startLoading("Đang cập nhật khu vườn…");
     api.action(command, (data, error, status) -> {
       if (gone()) return;
+      if (GardenApiClient.DISABLED_MESSAGE.equals(error)) {
+        loaded(null, error, status);
+        return;
+      }
       busy = false;
       if (data != null) {
         boolean retry = pending == command;

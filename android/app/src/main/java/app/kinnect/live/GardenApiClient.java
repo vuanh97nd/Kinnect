@@ -6,6 +6,9 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 final class GardenApiClient {
+  static final String DISABLED_MESSAGE =
+      "Trò chơi hiện đang tạm đóng bảo trì, vui lòng quay lại sau.";
+
   interface Result<T> {
     void done(T data, String error, int status);
   }
@@ -135,11 +138,18 @@ final class GardenApiClient {
     return snapshot;
   }
 
+  static String responseError(JSONObject data, String error, int status) {
+    if (status == 404 && data != null && "GARDEN_DISABLED".equals(data.optString("code"))) {
+      return DISABLED_MESSAGE;
+    }
+    return error == null ? "Không thể kết nối với khu vườn." : error;
+  }
+
   private <T> void request(String method, String path, JSONObject body,
       GardenModels.Parser<T> parser, Result<T> callback) {
     api.call(method, path, body, null, (data, error, status) -> {
       if (error != null || status < 200 || status >= 300) {
-        callback.done(null, error == null ? "Không thể kết nối với khu vườn." : error, status);
+        callback.done(null, responseError(data, error, status), status);
         return;
       }
       T value;
