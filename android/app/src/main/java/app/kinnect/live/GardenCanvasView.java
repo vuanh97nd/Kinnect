@@ -24,6 +24,7 @@ import java.util.TreeMap;
 final class GardenCanvasView extends View {
   interface Listener {
     void onSlot(GardenModels.Slot slot);
+    void onBug(GardenModels.Slot slot);
     void onChooseSlot();
     void onTick();
   }
@@ -35,6 +36,8 @@ final class GardenCanvasView extends View {
   private static final int INK = 0xff263441;
   private static final int COLUMNS = 2;
   private static final int SCENE_HEIGHT = 86;
+  private static final long POP_MS = 280, PARTICLE_MS = 460, REWARD_MS = 850;
+  private static final int DUST = 0, WATER = 1, STAR = 2, BUG = 3;
   private static final String EMPTY_BOARD = "Chưa có chỗ trồng";
   private final float density;
   private final int touchSlop;
@@ -49,6 +52,8 @@ final class GardenCanvasView extends View {
       0xfff9ffff, 0x00e7f6ff, Shader.TileMode.CLAMP);
   private final List<Cell> cells = new ArrayList<>();
   private final List<Tier> tiers = new ArrayList<>();
+  private final Particle[] particles = new Particle[48];
+  private final Reward[] rewards = new Reward[4];
   private final GardenModels.ServerClock clock;
   private final Listener listener;
   private final Runnable countdownTicker = this::tick;
@@ -60,26 +65,37 @@ final class GardenCanvasView extends View {
   private long frameTime = SystemClock.uptimeMillis();
   private float downX, downY;
   private Cell touched;
-  private int rows, selectedId, accent = FARM_ACCENT;
-  private boolean sky, active, attached, visible, framePending;
+  private int rows, selectedId, accent = FARM_ACCENT, nextParticle, nextReward;
+  private boolean sky, active, attached, visible, framePending, reducedMotion, touchedBug;
+
+  private static final class Particle {
+    long started;
+    float x, y, vx, vy;
+    int kind;
+  }
+
+  private static final class Reward {
+    long started;
+    float x, y;
+    String label;
+  }
 
   private static final class Cell {
     final GardenModels.Slot slot;
     final RectF bounds = new RectF();
-    final String title, name, quality, effect, hydration;
+    final String title, name, quality, hydration;
     final boolean crop, watered, bug;
     final int potStyle;
     String countdown = "";
     float progress;
-    long lastSeconds = -1;
-    int stage, effectEnd, effectNext, effectSecondEnd;
+    long lastSeconds = -1, popStarted;
+    int stage;
 
     Cell(GardenModels.Slot slot, boolean sky) {
       this.slot = slot;
       title = slot.label(sky);
       name = slot.displayName();
       quality = slot.pot == null ? "" : slot.pot.qualityLabel;
-      effect = slot.pot == null ? "" : slot.pot.effectLabel;
       crop = slot.isCrop();
       watered = crop && slot.job != null && slot.job.wateredAtMs != null;
       bug = crop && slot.job != null && slot.job.hasBug;
@@ -107,6 +123,8 @@ final class GardenCanvasView extends View {
     super(context);
     this.clock = clock;
     this.listener = listener;
+    for (int i = 0; i < particles.length; i++) particles[i] = new Particle();
+    for (int i = 0; i < rewards.length; i++) rewards[i] = new Reward();
     density = getResources().getDisplayMetrics().density;
     touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
     textPaint.setTypeface(Typeface.DEFAULT_BOLD);
@@ -132,7 +150,10 @@ final class GardenCanvasView extends View {
     tiers.clear();
     rows = 0;
     if (snapshot == null) {
+      clearFeedback();
+      setClickable(false);
       setContentDescription(null);
+      requestLayout();
       tick();
       return;
     }
@@ -170,7 +191,98 @@ final class GardenCanvasView extends View {
 
   void select(int id) {
     selectedId = id;
+    Cell cell = findCell(id);
+    if (cell != null && isRunning() && !reducedMotion) {
+      frameTime = cell.popStarted = SystemClock.uptimeMillis();
+      updateAnimation();
+    }
     invalidate();
+  }
+
+  void reveal(int id) {
+    Cell cell = findCell(id);
+    if (cell == null) return;
+    Rect target = new Rect();
+    cell.bounds.roundOut(target);
+    requestRectangleOnScreen(target, true);
+  }
+
+  private Cell findCell(int id) {
+    for (int i = 0; i < cells.size(); i++) {
+      Cell cell = cells.get(i);
+      if (cell.slot.id == id) return cell;
+    }
+    return null;
+  }
+
+  void actionFeedback(int id, String action, String label) {
+    if (!isRunning() || current == null || !getLocalVisibleRect(viewport)) return;
+    int kind;
+    switch (action) {
+      case "water":
+      case "water_friend": kind = WATER; break;
+      case "catch-bug":
+      case "catch_bug_friend": kind = BUG; break;
+      case "plant":
+      case "feed_animal":
+      case "start_craft": kind = DUST; break;
+      default: kind = STAR; break;
+    }
+    Cell cell = findCell(id);
+    if (cell == null && label == null) return;
+    frameTime = SystemClock.uptimeMillis();
+    float x = cell == null ? viewport.exactCenterX() : cell.bounds.centerX();
+    float y = cell == null ? viewport.exactCenterY() : illustrationBase(cell);
+    if (cell != null && !reducedMotion) cell.popStarted = frameTime;
+    if (kind == BUG && cell != null) {
+      float scale = illustrationScale(cell);
+      x += beetleX(cell.slot.id * 317) * scale;
+      y += (-14 + beetleY(cell.slot.id * 317)) * scale;
+    }
+    if (!reducedMotion) spawnParticles(kind, x, y);
+    if (label != null) {
+      Reward reward = rewards[nextReward];
+      nextReward = (nextReward + 1) % rewards.length;
+      reward.x = Math.max(viewport.left + dp(44), Math.min(viewport.right - dp(44), x));
+      reward.y = Math.max(viewport.top + dp(48), Math.min(viewport.bottom - dp(6), y - dp(10)));
+      reward.label = label;
+      reward.started = frameTime;
+    }
+    invalidate();
+    updateAnimation();
+  }
+
+  private void spawnParticles(int kind, float x, float y) {
+    for (int i = 0; i < 8; i++) {
+      Particle particle = particles[nextParticle];
+      nextParticle = (nextParticle + 1) % particles.length;
+      particle.started = frameTime;
+      particle.x = x;
+      particle.y = y;
+      particle.kind = kind;
+      float angle = (float) ((i + .5f) * Math.PI / 8);
+      float speed = dp(30 + (i % 3) * 9);
+      particle.vx = speed * (float) Math.cos(angle);
+      particle.vy = -speed * (float) Math.sin(angle);
+    }
+  }
+
+  boolean isReducedMotion() {
+    return reducedMotion;
+  }
+
+  void setReducedMotion(boolean reduce) {
+    reducedMotion = reduce;
+    clearFeedback();
+    frameTime = reduce ? 0 : SystemClock.uptimeMillis();
+    invalidate();
+    updateAnimation();
+  }
+
+  private void clearFeedback() {
+    for (Particle particle : particles) particle.started = 0;
+    for (Reward reward : rewards) reward.label = null;
+    for (int i = 0; i < cells.size(); i++) cells.get(i).popStarted = 0;
   }
 
   void setActive(boolean active) {
@@ -210,6 +322,7 @@ final class GardenCanvasView extends View {
   private void stopTickers() {
     removeCallbacks(countdownTicker);
     stopAnimation();
+    clearFeedback();
   }
 
   private void stopAnimation() {
@@ -219,7 +332,8 @@ final class GardenCanvasView extends View {
   }
 
   private void updateAnimation() {
-    if (isRunning() && current != null && getLocalVisibleRect(viewport)) {
+    if (isRunning() && current != null && (!reducedMotion || hasReward())
+        && getLocalVisibleRect(viewport)) {
       if (!framePending) {
         framePending = true;
         postOnAnimation(frameTicker);
@@ -231,11 +345,20 @@ final class GardenCanvasView extends View {
 
   private void frame() {
     framePending = false;
-    updateAnimation();
-    if (framePending) {
-      frameTime = SystemClock.uptimeMillis();
-      invalidate();
+    if (!isRunning() || current == null || !getLocalVisibleRect(viewport)) return;
+    frameTime = SystemClock.uptimeMillis();
+    for (Reward reward : rewards) {
+      if (reward.label != null && frameTime - reward.started >= REWARD_MS) reward.label = null;
     }
+    invalidate();
+    updateAnimation();
+  }
+
+  private boolean hasReward() {
+    for (Reward reward : rewards) {
+      if (reward.label != null) return true;
+    }
+    return false;
   }
 
   private void tick() {
@@ -260,7 +383,7 @@ final class GardenCanvasView extends View {
     }
     invalidate();
     if (isRunning()) {
-      // An open slot dialog still needs its countdown when the board is offscreen.
+      // The action bar uses the same server clock as the board.
       listener.onTick();
       if (counting) postDelayed(countdownTicker, 250);
     }
@@ -284,6 +407,17 @@ final class GardenCanvasView extends View {
     return minutes + (part < 10 ? ":0" : ":") + part;
   }
 
+  static float squashScale(float progress) {
+    if (progress <= 0 || progress >= 1) return 1f;
+    float remaining = 1f - progress;
+    return 1f - .16f * remaining * remaining * (float) Math.sin(progress * 2 * Math.PI);
+  }
+
+  static float rewardRise(float progress) {
+    float remaining = 1f - Math.max(0f, Math.min(1f, progress));
+    return 1f - remaining * remaining;
+  }
+
   private static int rowCount(int count) {
     return (count + COLUMNS - 1) / COLUMNS;
   }
@@ -293,7 +427,7 @@ final class GardenCanvasView extends View {
   }
 
   private float rowHeight() {
-    return dp(sky ? 224 : 176);
+    return dp(sky ? 160 : 151);
   }
 
   @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -333,7 +467,6 @@ final class GardenCanvasView extends View {
       float y = top + (i / COLUMNS) * rowHeight();
       Cell cell = cells.get(first + i);
       cell.bounds.set(x, y, x + cellWidth, y + rowHeight() - gap);
-      if (sky && !cell.effect.isEmpty()) wrapEffect(cell, cellWidth - dp(22));
     }
   }
 
@@ -344,6 +477,7 @@ final class GardenCanvasView extends View {
     canvas.drawRect(0, 0, getWidth(), getHeight(), paint);
     paint.setShader(null);
     drawLandscape(canvas);
+    if (current == null) return;
     for (int i = 1; i < tiers.size(); i++) {
       drawVine(canvas, tiers.get(i - 1), tiers.get(i));
     }
@@ -355,6 +489,7 @@ final class GardenCanvasView extends View {
       label(canvas, EMPTY_BOARD, dp(20), dp(117), 15, accent);
     }
     for (int i = 0; i < cells.size(); i++) drawCell(canvas, cells.get(i));
+    drawFeedback(canvas);
   }
 
   private void drawLandscape(Canvas canvas) {
@@ -459,6 +594,9 @@ final class GardenCanvasView extends View {
   private void drawCell(Canvas canvas, Cell cell) {
     RectF area = cell.bounds;
     if (area.width() <= dp(18)) return;
+    int save = canvas.save();
+    float scaleY = cellScale(cell);
+    if (scaleY != 1f) canvas.scale(1f / scaleY, scaleY, area.centerX(), area.centerY());
     boolean selected = cell.slot.id == selectedId;
     round(canvas, area.left, area.top + dp(3), area.right, area.bottom + dp(3), dp(16),
         sky ? 0xffaec5e0 : 0xffacc88c);
@@ -468,40 +606,50 @@ final class GardenCanvasView extends View {
     round(canvas, area.left + inset, area.top + inset, area.right - inset, area.bottom - inset,
         dp(15), WHITE);
 
-    int save = canvas.save();
     canvas.clipRect(area.left + dp(9), area.top, area.right - dp(8), area.bottom);
     float x = area.left + dp(12);
     float y = area.top;
-    label(canvas, cell.title, x, y + dp(21), 13, accent);
+    label(canvas, cell.title, x, y + dp(18), 13, accent);
     drawIllustration(canvas, cell);
-    label(canvas, cell.name, x, y + dp(121), 14, INK);
-    if (sky) {
-      label(canvas, cell.quality, x, y + dp(138), 12, accent);
-      drawEffect(canvas, cell, x, y + dp(153));
+    label(canvas, cell.name, x, y + dp(104), 14, INK);
+    if (sky && cell.slot.job == null) {
+      label(canvas, cell.quality, x, y + dp(124), 12, accent);
     }
     if (cell.slot.job != null) {
       float bottom = area.bottom;
-      label(canvas, cell.countdown, x, bottom - dp(31), 13, accent);
-      label(canvas, cell.hydration, x, bottom - dp(17), 11, MUTED);
+      label(canvas, cell.countdown, x, bottom - dp(23), 13, accent);
+      label(canvas, cell.hydration, x, bottom - dp(12), 11, MUTED);
       float right = area.right - dp(12);
-      round(canvas, x, bottom - dp(11), right, bottom - dp(7), dp(2),
+      round(canvas, x, bottom - dp(8), right, bottom - dp(5), dp(2),
           sky ? 0xffdee8f8 : 0xffe2eed7);
       if (cell.progress > 0) {
-        round(canvas, x, bottom - dp(11), x + (right - x) * cell.progress, bottom - dp(7),
+        round(canvas, x, bottom - dp(8), x + (right - x) * cell.progress, bottom - dp(5),
             dp(2), accent);
       }
     }
     canvas.restoreToCount(save);
   }
 
+  private float cellScale(Cell cell) {
+    return cell.popStarted == 0 ? 1f : squashScale((float) (frameTime - cell.popStarted) / POP_MS);
+  }
+
+  private float illustrationBase(Cell cell) {
+    return cell.bounds.top + dp(72);
+  }
+
+  private float illustrationScale(Cell cell) {
+    return Math.min(density, (cell.bounds.width() - dp(18)) / 130f);
+  }
+
   private void drawIllustration(Canvas canvas, Cell cell) {
     RectF area = cell.bounds;
-    round(canvas, area.left + dp(9), area.top + dp(28), area.right - dp(9), area.top + dp(105),
+    round(canvas, area.left + dp(9), area.top + dp(24), area.right - dp(9), area.top + dp(89),
         dp(13), sky ? 0xffe0efff : 0xffedf4d7);
     int save = canvas.save();
-    canvas.clipRect(area.left + dp(9), area.top + dp(28), area.right - dp(9), area.top + dp(105));
-    canvas.translate(area.centerX(), area.top + dp(87));
-    float scale = Math.min(density, (area.width() - dp(18)) / 110f);
+    canvas.clipRect(area.left + dp(9), area.top + dp(24), area.right - dp(9), area.top + dp(89));
+    canvas.translate(area.centerX(), illustrationBase(cell));
+    float scale = illustrationScale(cell);
     canvas.scale(scale, scale);
     int offset = cell.slot.id * 317;
     if (cell.crop) {
@@ -676,10 +824,9 @@ final class GardenCanvasView extends View {
   }
 
   private void drawBeetle(Canvas canvas, int offset) {
-    float x = 22 + 13 * wave(2600, offset);
-    float y = -26 + 5 * wave(1300, offset);
     int save = canvas.save();
-    canvas.translate(x, y);
+    canvas.translate(beetleX(offset), beetleY(offset));
+    circle(canvas, 0, 0, 10, 0xcafff5e4);
     canvas.rotate(25 * wave(2600, offset + 650));
     float wings = 1.5f + Math.abs(wave(210, offset)) * 3.4f;
     oval(canvas, -5 - wings, -4, -1, 1, 0xaceeffff);
@@ -690,6 +837,29 @@ final class GardenCanvasView extends View {
     circle(canvas, -2, 1, .8f, 0xffefabaf);
     circle(canvas, 2, 2, .8f, 0xffefabaf);
     canvas.restoreToCount(save);
+  }
+
+  private float beetleX(int offset) {
+    return 28 + 8 * wave(2600, offset);
+  }
+
+  private float beetleY(int offset) {
+    return -25 + 4 * wave(1300, offset);
+  }
+
+  private boolean hitBug(Cell cell, float x, float y) {
+    if (!sky || !cell.bug) return false;
+    float scaleY = cellScale(cell);
+    float centerX = cell.bounds.centerX();
+    float centerY = cell.bounds.centerY();
+    float scale = illustrationScale(cell);
+    int offset = cell.slot.id * 317;
+    float bugX = centerX + beetleX(offset) * scale / scaleY;
+    float bugY = centerY + (illustrationBase(cell) - centerY
+        + (-14 + beetleY(offset)) * scale) * scaleY;
+    float dx = x - bugX;
+    float dy = y - bugY;
+    return dx * dx + dy * dy <= dp(22) * dp(22);
   }
 
   private void drawCoop(Canvas canvas) {
@@ -804,36 +974,54 @@ final class GardenCanvasView extends View {
   }
 
   private float phase(int period, int offset) {
-    return (float) Math.floorMod(frameTime + offset, (long) period) / period;
+    return (float) Math.floorMod((reducedMotion ? 0 : frameTime) + offset, (long) period) / period;
   }
 
   private float wave(int period, int offset) {
     return (float) Math.sin(2 * Math.PI * phase(period, offset));
   }
 
-  private void wrapEffect(Cell cell, float width) {
-    textPaint.setTextSize(dp(11));
-    String effect = cell.effect;
-    width = Math.max(0, width);
-    int end = textPaint.breakText(effect, true, width, null);
-    if (end < effect.length()) {
-      int space = effect.lastIndexOf(' ', end);
-      if (space > 0) end = space;
+  private void drawFeedback(Canvas canvas) {
+    for (Particle particle : particles) {
+      if (particle.started == 0) continue;
+      long elapsed = frameTime - particle.started;
+      if (elapsed >= PARTICLE_MS) continue;
+      float time = elapsed / 1000f;
+      int alpha = (int) (255 * (1f - (float) elapsed / PARTICLE_MS));
+      float x = particle.x + particle.vx * time;
+      float y = particle.y + particle.vy * time + dp(72) * time * time;
+      switch (particle.kind) {
+        case WATER:
+          int save = canvas.save();
+          canvas.translate(x, y);
+          canvas.scale(density, density);
+          fillPath(canvas, dropShape, (alpha << 24) | 0x00298fd1);
+          canvas.restoreToCount(save);
+          break;
+        case DUST:
+          circle(canvas, x, y, dp(2.7f), (alpha << 24) | 0x00ad704d);
+          break;
+        case BUG:
+          sparkle(canvas, x, y, dp(5), (alpha << 24) | 0x00bc5381);
+          break;
+        default:
+          sparkle(canvas, x, y, dp(5), (alpha << 24) | 0x00cf8e16);
+          break;
+      }
     }
-    cell.effectEnd = end;
-    cell.effectNext = end < effect.length() && effect.charAt(end) == ' ' ? end + 1 : end;
-    cell.effectSecondEnd = cell.effectNext
-        + textPaint.breakText(effect, cell.effectNext, effect.length(), true, width, null);
-  }
-
-  private void drawEffect(Canvas canvas, Cell cell, float x, float y) {
-    if (cell.effect.isEmpty()) return;
-    textPaint.setColor(MUTED);
-    textPaint.setTextSize(dp(11));
-    canvas.drawText(cell.effect, 0, cell.effectEnd, x, y, textPaint);
-    if (cell.effectNext < cell.effectSecondEnd) {
-      canvas.drawText(cell.effect, cell.effectNext, cell.effectSecondEnd, x, y + dp(13), textPaint);
+    textPaint.setTextAlign(Paint.Align.CENTER);
+    for (Reward reward : rewards) {
+      if (reward.label == null) continue;
+      float progress = (float) (frameTime - reward.started) / REWARD_MS;
+      float y = reward.y - (reducedMotion ? 0 : dp(36) * rewardRise(progress));
+      int alpha = (int) (255 * Math.min(1f, 2f * (1f - progress)));
+      textPaint.setTextSize(dp(15));
+      float halfWidth = textPaint.measureText(reward.label) / 2 + dp(8);
+      round(canvas, reward.x - halfWidth, y - dp(17), reward.x + halfWidth, y + dp(5),
+          dp(10), (alpha << 24) | 0x00283e37);
+      label(canvas, reward.label, reward.x, y, 15, (alpha << 24) | 0x00fff0b7);
     }
+    textPaint.setTextAlign(Paint.Align.LEFT);
   }
 
   private void label(Canvas canvas, String text, float x, float y, int size, int color) {
@@ -851,10 +1039,12 @@ final class GardenCanvasView extends View {
         downX = x;
         downY = y;
         touched = null;
+        touchedBug = false;
         for (int i = 0; i < cells.size(); i++) {
           Cell cell = cells.get(i);
           if (cell.bounds.contains(x, y)) {
             touched = cell;
+            touchedBug = hitBug(cell, x, y);
             break;
           }
         }
@@ -865,7 +1055,10 @@ final class GardenCanvasView extends View {
       case MotionEvent.ACTION_UP:
         Cell cell = touched;
         touched = null;
-        if (cell != null && cell.bounds.contains(x, y)) listener.onSlot(cell.slot);
+        if (cell != null && cell.bounds.contains(x, y)) {
+          if (touchedBug) listener.onBug(cell.slot);
+          else listener.onSlot(cell.slot);
+        }
         return true;
       case MotionEvent.ACTION_CANCEL:
         touched = null;

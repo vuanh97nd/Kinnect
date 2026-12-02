@@ -217,6 +217,23 @@ public class GardenModelsTest {
     assertEquals(2, GardenCanvasView.growthStage(2_003, 2_000, 2_004));
   }
 
+  @Test public void squashCompressesThenOvershootsAndSettlesAtRest() {
+    assertEquals(1f, GardenCanvasView.squashScale(-0.1f), 0f);
+    assertEquals(1f, GardenCanvasView.squashScale(0f), 0f);
+    assertTrue(GardenCanvasView.squashScale(.25f) < 1f);
+    assertTrue(GardenCanvasView.squashScale(.75f) > 1f);
+    assertEquals(1f, GardenCanvasView.squashScale(1f), 0f);
+    assertEquals(1f, GardenCanvasView.squashScale(1.1f), 0f);
+  }
+
+  @Test public void floatingRewardRisesQuicklyAndEasesToItsFinalHeight() {
+    assertEquals(0f, GardenCanvasView.rewardRise(-.1f), 0f);
+    assertEquals(0f, GardenCanvasView.rewardRise(0f), 0f);
+    assertEquals(.75f, GardenCanvasView.rewardRise(.5f), 0f);
+    assertEquals(1f, GardenCanvasView.rewardRise(1f), 0f);
+    assertEquals(1f, GardenCanvasView.rewardRise(1.1f), 0f);
+  }
+
   @Test public void requestIdsAreUniqueVersionFourUuids() {
     Set<String> ids = new HashSet<>();
     for (int i = 0; i < 256; i++) {

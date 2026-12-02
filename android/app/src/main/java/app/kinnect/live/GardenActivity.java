@@ -4,15 +4,20 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.text.TextUtils;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -33,20 +38,23 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   private GardenModels.Snapshot snapshot;
   private GardenModels.Assistance assistance;
   private GardenApiClient.Command pending;
-  private String gameId, friendId, friendName, actionOrigin, actionSession;
+  private String gameId, friendId, friendName, ownUserId, actionOrigin, actionSession;
   private String message = "";
   private boolean busy, dark;
+  private long gold = -1, weeklyScore = -1;
+  private int scoreRequest;
   private int selectedId, ink, background, card, accent;
-  private LinearLayout controls;
-  private TextView title, subtitle, status;
-  private Button farmMode, skyMode;
+  private LinearLayout controls, menu;
+  private TextView title, subtitle, status, goldHud, scoreHud, helpHud, selection;
+  private Button mode, shop, inventory, orders, social, settings;
+  private ScrollView viewport;
   private GardenCanvasView board;
+  private SharedPreferences displaySettings;
   private AlertDialog dialog;
   private Button readyButton;
-  private TextView readyText;
   private long readyAtMs, lastSeconds = -1;
   private boolean readyAllowed;
-  private String readyLabel;
+  private String readyLabel, selectionLabel;
 
   public static Intent intent(Context context, String gameId, String myId) {
     return new Intent(context, GardenActivity.class).putExtra(EXTRA_GAME_ID, gameId)
@@ -69,42 +77,79 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     getWindow().getDecorView().setSystemUiVisibility(dark ? 0
         : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
 
-    ScrollView scroll = new ScrollView(this);
-    scroll.setFillViewport(true);
-    scroll.setBackgroundColor(background);
+    displaySettings = getSharedPreferences("garden-display", MODE_PRIVATE);
+    LinearLayout root = vertical();
+    root.setBackgroundColor(background);
     LinearLayout page = vertical();
-    page.setPadding(dp(16), dp(12), dp(16), dp(20));
-    scroll.addView(page);
-    scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+    page.setPadding(dp(10), 0, dp(10), dp(4));
+    root.addView(page, new LinearLayout.LayoutParams(-1, -1));
+    root.setOnApplyWindowInsetsListener((view, insets) -> {
       view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
           insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
       return insets.consumeSystemWindowInsets();
     });
-    setContentView(scroll);
+    setContentView(root);
 
     LinearLayout header = new LinearLayout(this);
+    header.setGravity(Gravity.CENTER_VERTICAL);
     page.addView(header);
     Button back = button("‹", this::leave);
     back.setContentDescription("Quay lại");
     header.addView(back, new LinearLayout.LayoutParams(dp(48), dp(48)));
-    title = text("", 25, true);
-    title.setPadding(dp(10), dp(4), 0, dp(8));
+    LinearLayout identity = vertical();
+    identity.setPadding(dp(6), 0, dp(4), 0);
+    header.addView(identity, new LinearLayout.LayoutParams(0, -2, 1));
+    title = text("", 19, true);
     title.setAccessibilityHeading(true);
-    header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+    identity.addView(title);
+    subtitle = text("", 12, false);
+    subtitle.setSingleLine();
+    subtitle.setEllipsize(TextUtils.TruncateAt.END);
+    identity.addView(subtitle);
+    mode = button("Đổi vườn", this::showModes);
+    header.addView(mode, new LinearLayout.LayoutParams(-2, -2));
 
-    LinearLayout modeRow = new LinearLayout(this);
-    page.addView(modeRow);
-    farmMode = button(GardenModels.title(GardenModels.FARM), () -> open(GardenModels.FARM));
-    skyMode = button(GardenModels.title(GardenModels.SKY), () -> open(GardenModels.SKY));
-    modeRow.addView(farmMode, new LinearLayout.LayoutParams(0, -2, 1));
-    modeRow.addView(skyMode, new LinearLayout.LayoutParams(0, -2, 1));
-    subtitle = addText(page, "", 16, true);
-    status = addText(page, "", 14, false);
+    LinearLayout hud = new LinearLayout(this);
+    page.addView(hud, new LinearLayout.LayoutParams(-1, -2));
+    goldHud = hudStat(hud);
+    scoreHud = hudStat(hud);
+    helpHud = hudStat(hud);
+    status = text("", 13, false);
+    status.setMaxLines(3);
+    page.addView(status);
     status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+
+    viewport = new ScrollView(this);
+    viewport.setFillViewport(true);
+    viewport.setBackground(surface(card, 16));
+    viewport.setClipToOutline(true);
+    LinearLayout.LayoutParams field = new LinearLayout.LayoutParams(-1, 0, 1);
+    field.topMargin = dp(6);
+    page.addView(viewport, field);
     board = new GardenCanvasView(this, clock, this);
-    page.addView(board, new LinearLayout.LayoutParams(-1, -2));
-    controls = vertical();
-    page.addView(controls, new LinearLayout.LayoutParams(-1, -2));
+    board.setReducedMotion(displaySettings.getBoolean("reduceMotion", false));
+    viewport.addView(board, new ScrollView.LayoutParams(-1, -2));
+
+    selection = text("", 13, true);
+    selection.setPadding(dp(4), dp(5), dp(4), 0);
+    selection.setSingleLine();
+    selection.setEllipsize(TextUtils.TruncateAt.END);
+    page.addView(selection);
+    HorizontalScrollView actions = new HorizontalScrollView(this);
+    actions.setFillViewport(true);
+    actions.setMinimumHeight(dp(51));
+    actions.setHorizontalScrollBarEnabled(false);
+    page.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+    controls = new LinearLayout(this);
+    actions.addView(controls, new HorizontalScrollView.LayoutParams(-2, -2));
+
+    menu = new LinearLayout(this);
+    page.addView(menu, new LinearLayout.LayoutParams(-1, -2));
+    shop = menuButton("Cửa hàng", this::showShop);
+    inventory = menuButton("Kho đồ", this::showInventory);
+    orders = menuButton("Đơn NPC", this::showOrders);
+    social = menuButton("Bạn bè & BXH", this::showSocial);
+    settings = menuButton("Cài đặt", this::showSettings);
 
     String initial = saved == null ? getIntent().getStringExtra(EXTRA_GAME_ID)
         : saved.getString(EXTRA_GAME_ID);
@@ -168,7 +213,9 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     friendId = GardenModels.validUserId(visit) ? visit : null;
     friendName = name == null ? friendId : name;
     selectedId = 0;
+    gold = weeklyScore = -1;
     snapshot = null;
+    viewport.scrollTo(0, 0);
     api = new GardenApiClient(NativeApi.shared, id);
     refresh();
   }
@@ -196,7 +243,11 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   private void refreshQuota(Runnable done) {
     api.me((own, error, status) -> {
       if (gone()) return;
-      if (own != null) assistance = own.assistance;
+      if (own != null) {
+        assistance = own.assistance;
+        gold = own.quantity("gold");
+        ownUserId = own.userId;
+      }
       if (status == -1 || status == 401 || GardenApiClient.DISABLED_MESSAGE.equals(error)) {
         loaded(null, error, status);
       } else done.run();
@@ -211,15 +262,25 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     message = inaccessible ? GardenModels.VISIT_ERROR : error == null ? "" : error;
     if (data != null) accept(data);
     else if (disabled || inaccessible || status == -1 || status == 401) snapshot = null;
-    if (disabled || status == -1 || status == 401) assistance = null;
+    if (disabled || status == -1 || status == 401) {
+      assistance = null;
+      ownUserId = null;
+      gold = weeklyScore = -1;
+      scoreRequest++;
+    }
     if (disabled) pending = null;
     render();
+    if (data != null) requestWeeklyScore();
   }
 
   private void accept(GardenModels.Snapshot data) {
     if (snapshot != null && (data.revision < snapshot.revision
         || (data.revision == snapshot.revision && data.serverNowMs < snapshot.serverNowMs))) return;
     snapshot = data;
+    if (friendId == null) {
+      gold = data.quantity("gold");
+      ownUserId = data.userId;
+    }
     if (data.assistance != null) assistance = data.assistance;
     clock.sync(data.serverNowMs);
   }
@@ -228,52 +289,114 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     boolean sky = isSky();
     accent = sky ? (dark ? 0xffd3c3ff : 0xff544487) : (dark ? 0xffb5e5c4 : 0xff32644a);
     title.setText(gameId == null ? "Trò chơi" : GardenModels.title(gameId));
-    styleMode(farmMode, GardenModels.FARM);
-    styleMode(skyMode, GardenModels.SKY);
+    title.setTextColor(accent);
+    mode.setEnabled(!busy && pending == null);
     subtitle.setText(gameId == null ? "Chọn khu vườn"
         : friendId == null ? "Vườn của bạn" : "Vườn của " + friendName);
     status.setText(message);
     status.setVisibility(message.isEmpty() ? View.GONE : View.VISIBLE);
-    board.setVisibility(snapshot == null ? View.GONE : View.VISIBLE);
-    board.setEnabled(!busy && pending == null);
+    board.setEnabled(snapshot != null && !busy && pending == null);
     board.show(snapshot, selectedId);
+    updateHud();
+    boolean own = snapshot != null && friendId == null && !busy && pending == null;
+    shop.setEnabled(own);
+    inventory.setEnabled(own);
+    orders.setEnabled(own);
+    social.setEnabled(own);
+    settings.setEnabled(!busy && pending == null);
+    renderSelection();
+  }
 
+  private void updateHud() {
+    goldHud.setText("Vàng\n" + (gold < 0 ? "—" : Long.toString(gold)));
+    scoreHud.setText("Điểm tuần\n" + (weeklyScore < 0 ? "—" : Long.toString(weeklyScore)));
+    helpHud.setText("Lượt giúp\n" + (assistance == null ? "—"
+        : assistance.remaining() + "/" + assistance.dailyCap));
+  }
+
+  private void requestWeeklyScore() {
+    GardenApiClient source = api;
+    int request = ++scoreRequest;
+    source.leaderboard((rankings, error, status) -> {
+      if (gone() || source != api || request != scoreRequest || rankings == null) return;
+      acceptWeeklyScore(rankings);
+    });
+  }
+
+  private void acceptWeeklyScore(List<GardenModels.Ranking> rankings) {
+    String myId = ownId();
+    weeklyScore = !myId.isEmpty() && rankings.size() < 50 ? 0 : -1;
+    for (GardenModels.Ranking rank : rankings) {
+      if (!rank.isMe && !myId.equals(rank.userId)) continue;
+      weeklyScore = rank.score;
+      break;
+    }
+    updateHud();
+  }
+
+  private String ownId() {
+    if (ownUserId != null && !ownUserId.isEmpty()) return ownUserId;
+    String id = getIntent().getStringExtra(EXTRA_MY_ID);
+    return id == null ? "" : id;
+  }
+
+  private void renderSelection() {
+    clearDeadline();
     controls.removeAllViews();
-    if (gameId == null) return;
-    if (assistance != null) addText(controls, assistance.label(), 14, false);
+    ((HorizontalScrollView) controls.getParent()).scrollTo(0, 0);
+    if (gameId == null) {
+      selection.setText("Chọn khu vườn");
+      contextButton(GardenModels.title(GardenModels.FARM), true, () -> open(GardenModels.FARM));
+      contextButton(GardenModels.title(GardenModels.SKY), true, () -> open(GardenModels.SKY));
+      return;
+    }
     if (pending != null) {
-      actionButton(controls, "Thử lại thao tác", !busy, () -> send(pending));
-      actionButton(controls, "Đồng bộ lại", !busy, () -> {
+      selection.setText("Thao tác chưa đồng bộ");
+      contextButton("Thử lại", !busy, () -> send(pending));
+      contextButton("Đồng bộ lại", !busy, () -> {
         pending = null;
         refresh();
       });
       return;
     }
-    if (snapshot != null && friendId == null) {
-      actionButton(controls, "Kho đồ", !busy, this::showInventory);
-      if (sky) actionButton(controls, "Tầng mây", !busy, this::showTiers);
-      else actionButton(controls, "Đơn hàng NPC", !busy, this::showOrders);
-      actionButton(controls, "Bạn bè", !busy, this::loadFriends);
-      if (snapshot.privacy != null) {
-        actionButton(controls, "Quyền riêng tư vườn", !busy, this::showPrivacy);
+    GardenModels.Slot slot = selectedSlot();
+    if (slot == null) {
+      selection.setText(isSky() ? "Chạm để chọn chậu" : "Chạm để chọn ô");
+      if (snapshot != null && !snapshot.boardSlots.isEmpty()) {
+        contextButton(isSky() ? "Danh sách chậu" : "Danh sách ô", !busy, this::onChooseSlot);
       }
-      boolean canInvite = snapshot.privacy == null || snapshot.privacy.allowFriendVisit;
-      actionButton(controls, "Mời qua Chat", !busy && canInvite, this::showInvite);
-      if (!canInvite) addText(controls, "Bật quyền ghé vườn để gửi lời mời.", 14, false);
-      actionButton(controls, "Chia sẻ lên Feed", !busy, this::showShare);
-      actionButton(controls, "Xếp hạng tuần", !busy, this::loadRanking);
+      if (friendId != null) contextButton("Về vườn của bạn", !busy, () -> open(gameId));
+      if (snapshot == null && gameId != null) contextButton("Tải lại", !busy, this::refresh);
+      return;
     }
-    if (friendId != null) actionButton(controls, "Về vườn của bạn", !busy, () -> open(gameId));
-    actionButton(controls, "Tải lại", !busy, this::refresh);
+    selectionLabel = (isSky() ? "Tầng " + slot.tier + " · " : "")
+        + slot.label(isSky()) + " · " + slot.displayName();
+    selection.setText(selectionLabel);
+    if (slot.isCrop()) cropControls(slot);
+    else stationControls(slot);
+    if (slot.job != null) {
+      readyAtMs = slot.job.readyAtMs;
+      readyLabel = slot.isCrop() ? "Đã chín" : "Đã xong";
+      onTick();
+    }
   }
 
-  private void styleMode(Button mode, String id) {
-    boolean selected = id.equals(gameId);
-    mode.setSelected(selected);
-    mode.setTextColor(selected ? accent : ink);
-    mode.setBackgroundTintList(ColorStateList.valueOf(selected
-        ? (dark ? 0xff364950 : 0xffe5eee4) : card));
-    mode.setEnabled(!busy && pending == null);
+  private GardenModels.Slot selectedSlot() {
+    if (snapshot != null) {
+      for (GardenModels.Slot slot : snapshot.boardSlots) {
+        if (slot.id == selectedId) return slot;
+      }
+    }
+    return null;
+  }
+
+  private void showModes() {
+    LinearLayout detail = vertical();
+    actionButton(detail, GardenModels.title(GardenModels.FARM),
+        !GardenModels.FARM.equals(gameId) || friendId != null, () -> open(GardenModels.FARM));
+    actionButton(detail, GardenModels.title(GardenModels.SKY),
+        !GardenModels.SKY.equals(gameId) || friendId != null, () -> open(GardenModels.SKY));
+    showPanel("Đổi vườn", detail);
   }
 
   @Override public void onChooseSlot() {
@@ -293,7 +416,11 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     }
     dismissDialog();
     dialog = new AlertDialog.Builder(this, dialogTheme()).setTitle(isSky() ? "Chọn chậu" : "Chọn ô")
-        .setItems(labels, (choice, index) -> onSlot(slots.get(index)))
+        .setItems(labels, (choice, index) -> {
+          GardenModels.Slot slot = slots.get(index);
+          board.reveal(slot.id);
+          onSlot(slot);
+        })
         .setNegativeButton("Đóng", null).show();
   }
 
@@ -301,99 +428,115 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     if (busy || pending != null || snapshot == null || !snapshot.boardSlots.contains(slot)) return;
     selectedId = slot.id;
     board.select(selectedId);
+    renderSelection();
+  }
+
+  @Override public void onBug(GardenModels.Slot slot) {
+    onSlot(slot);
+    if (busy || pending != null || selectedSlot() != slot || !isSky()
+        || slot.job == null || !slot.job.hasBug) return;
+    if (friendId == null) send(jobCommand("catch-bug", slot));
+    else if (canHelp(slot.job)) help("catch_bug_friend", slot);
+  }
+
+  private void showSlotDetails(GardenModels.Slot slot) {
     LinearLayout detail = vertical();
     addText(detail, slot.displayName(), 17, true);
     if (slot.pot != null) {
       addText(detail, "Phẩm chất · " + slot.pot.qualityLabel, 15, false);
       addText(detail, "Hiệu ứng · " + slot.pot.effectLabel, 15, false);
+      if (friendId == null && slot.pot.canUpgrade) {
+        long cost = slot.pot.upgradeCostGold;
+        actionButton(detail, "Nâng cấp chậu · " + cost + " vàng", gold >= cost,
+            () -> send(command("upgrade-pot", slot)));
+      }
+    }
+    if (!slot.isCrop()) {
+      listItems(detail, "Cần", slot.inputs);
+      listItems(detail, "Nhận", slot.outputs);
+    }
+    if (slot.job != null && slot.isCrop()) {
+      addText(detail, slot.job.wateredAtMs == null ? "Cần tưới nước" : "Đã tưới", 15, false);
+      if (slot.job.hasBug) addText(detail, "Có bọ", 15, false);
+      if (slot.job.bugCaught) addText(detail, "Đã bắt bọ", 15, false);
+      if (friendId != null && helpedJobs.contains(friendId + "/" + slot.job.id)) {
+        addText(detail, "Bạn đã giúp cây này.", 15, false);
+      }
     }
     showPanel(slot.label(isSky()), detail);
-    if (slot.isCrop()) cropControls(detail, slot);
-    else stationControls(detail, slot);
-    onTick();
   }
 
-  private void cropControls(LinearLayout detail, GardenModels.Slot slot) {
+  private void showSeeds(GardenModels.Slot slot) {
+    LinearLayout detail = vertical();
+    for (GardenModels.Item item : snapshot.inventory) {
+      if (!item.id.startsWith("seed:") || item.quantity <= 0) continue;
+      String cropId = item.id.substring(5);
+      actionButton(detail, GardenModels.cropName(cropId) + " × " + item.quantity, true,
+          () -> send(command("plant", slot).put("cropId", cropId)));
+    }
+    if (detail.getChildCount() == 0) {
+      addText(detail, "Kho đã hết hạt giống.", 15, false);
+      actionButton(detail, "Cửa hàng", true, this::showShop);
+    }
+    showPanel("Chọn hạt giống", detail);
+  }
+
+  private boolean canHelp(GardenModels.Job job) {
+    return !helpedJobs.contains(friendId + "/" + job.id)
+        && (assistance == null || assistance.remaining() > 0);
+  }
+
+  private void cropControls(GardenModels.Slot slot) {
     GardenModels.Job job = slot.job;
     boolean own = friendId == null;
-    if (job == null && own) {
-      boolean hasSeed = false;
-      for (GardenModels.Item item : snapshot.inventory) {
-        if (!item.id.startsWith("seed:") || item.quantity <= 0) continue;
-        hasSeed = true;
-        String cropId = item.id.substring(5);
-        actionButton(detail, "Trồng " + GardenModels.cropName(cropId), true,
-            () -> send(command("plant", slot).put("cropId", cropId)));
+    boolean available = !busy && (own || job != null && canHelp(job));
+    if (job == null) {
+      if (own) contextButton("Trồng", available, () -> showSeeds(slot));
+    } else {
+      if (job.wateredAtMs == null) {
+        contextButton(own ? "Tưới nước" : "Tưới hộ", available, () -> {
+          if (own) send(jobCommand("water", slot));
+          else help("water_friend", slot);
+        });
       }
-      if (!hasSeed) addText(detail, "Kho đã hết hạt giống.", 15, false);
-    }
-    if (job != null) {
-      addText(detail, job.wateredAtMs == null ? "Cần tưới nước" : "Đã tưới", 15, false);
-      if (job.hasBug) addText(detail, "Có bọ", 15, false);
-      if (job.bugCaught) addText(detail, "Đã bắt bọ", 15, false);
-      setDeadline(detail, job.readyAtMs, "Đã chín");
-      if (own) {
-        if (job.wateredAtMs == null) {
-          actionButton(detail, "Tưới nước", true, () -> send(jobCommand("water", slot)));
-        }
-        if (isSky() && job.hasBug) {
-          actionButton(detail, "Bắt bọ", true, () -> send(jobCommand("catch-bug", slot)));
-        }
-        readyAllowed = job.wateredAtMs != null;
-        readyButton = actionButton(detail, "Thu hoạch", false, () -> send(jobCommand("harvest", slot)));
-      } else {
-        if (assistance != null) addText(detail, assistance.label(), 14, false);
-        boolean alreadyHelped = helpedJobs.contains(friendId + "/" + job.id);
-        boolean canHelp = !alreadyHelped && (assistance == null || assistance.remaining() > 0);
-        if (alreadyHelped) addText(detail, "Bạn đã giúp cây này.", 15, false);
-        if (job.wateredAtMs == null) {
-          actionButton(detail, "Tưới hộ", canHelp, () -> help("water_friend", slot));
-        }
-        if (isSky() && job.hasBug) {
-          actionButton(detail, "Bắt bọ hộ", canHelp, () -> help("catch_bug_friend", slot));
-        }
-        if (snapshot.allowFriendHelpHarvest && job.wateredAtMs != null) {
-          addText(detail, "Nông sản sẽ vào kho của chủ vườn.", 15, false);
-          readyAllowed = canHelp;
-          readyButton = actionButton(detail, "Thu hoạch hộ", false, () -> help("harvest_friend", slot));
-        }
+      if (isSky() && job.hasBug) {
+        contextButton(own ? "Bắt bọ" : "Bắt bọ hộ", available, () -> onBug(slot));
+      }
+      if (own || snapshot.allowFriendHelpHarvest && job.wateredAtMs != null) {
+        readyAllowed = available && job.wateredAtMs != null;
+        readyButton = contextButton(own ? "Thu hoạch" : "Thu hoạch hộ", false, () -> {
+          if (own) send(jobCommand("harvest", slot));
+          else help("harvest_friend", slot);
+        });
       }
     }
-    if (own && slot.pot != null && slot.pot.canUpgrade) {
-      long cost = slot.pot.upgradeCostGold;
-      actionButton(detail, "Nâng cấp chậu · " + cost + " vàng", snapshot.quantity("gold") >= cost,
-          () -> send(command("upgrade-pot", slot)));
+    if (job != null || slot.pot != null) {
+      contextButton("Chi tiết", !busy, () -> showSlotDetails(slot));
     }
+    if (!own) contextButton("Về vườn", !busy, () -> open(gameId));
   }
 
-  private void stationControls(LinearLayout detail, GardenModels.Slot slot) {
+  private void stationControls(GardenModels.Slot slot) {
     boolean animal = "animal".equals(slot.kind);
-    listItems(detail, "Cần", slot.inputs);
-    listItems(detail, "Nhận", slot.outputs);
     if (slot.job == null) {
-      actionButton(detail, animal ? "Cho ăn" : "Bắt đầu chế biến", snapshot.hasInputs(slot.inputs),
+      contextButton(animal ? "Cho ăn" : "Chế biến", !busy && snapshot.hasInputs(slot.inputs),
           () -> send(command(animal ? "feed_animal" : "start_craft", slot)));
-      return;
+    } else {
+      readyAllowed = !busy;
+      readyButton = contextButton(animal ? "Thu trứng" : "Nhận thành phẩm", false,
+          () -> send(jobCommand(animal ? "collect_animal" : "collect_craft", slot)));
     }
-    setDeadline(detail, slot.job.readyAtMs, "Đã xong");
-    readyAllowed = true;
-    readyButton = actionButton(detail, animal ? "Thu trứng" : "Nhận thành phẩm", false,
-        () -> send(jobCommand(animal ? "collect_animal" : "collect_craft", slot)));
-  }
-
-  private void setDeadline(LinearLayout detail, long deadline, String finished) {
-    readyAtMs = deadline;
-    readyLabel = finished;
-    readyText = addText(detail, "", 15, true);
+    contextButton("Chi tiết", !busy, () -> showSlotDetails(slot));
   }
 
   @Override public void onTick() {
-    if (readyText == null) return;
+    if (readyLabel == null) return;
     long ms = clock.remainingMs(readyAtMs);
     long seconds = ms / 1000 + (ms % 1000 == 0 ? 0 : 1);
     if (seconds == lastSeconds) return;
     lastSeconds = seconds;
-    readyText.setText(seconds == 0 ? readyLabel : "Còn " + GardenCanvasView.timeLabel(seconds));
+    String time = seconds == 0 ? readyLabel : "Còn " + GardenCanvasView.timeLabel(seconds);
+    selection.setText(time + " · " + selectionLabel);
     if (readyButton != null) readyButton.setEnabled(readyAllowed && seconds == 0);
   }
 
@@ -406,13 +549,23 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
       empty = false;
     }
     if (empty) addText(detail, "Kho đang trống.", 16, false);
-    if (!snapshot.seedShop.isEmpty()) addText(detail, "Hạt giống", 17, true);
+    showPanel("Kho đồ", detail);
+  }
+
+  private void showShop() {
+    LinearLayout detail = vertical();
+    addText(detail, "Vàng hiện có · " + gold, 16, true);
+    if (!snapshot.seedShop.isEmpty()) addText(detail, "Hạt giống", 16, true);
     for (GardenModels.Seed seed : snapshot.seedShop) {
       actionButton(detail, "Mua " + seed.name + " · " + seed.priceGold + " vàng",
           snapshot.quantity("gold") >= seed.priceGold,
           () -> send(new GardenApiClient.Command("buy_seed", "cropId", seed.cropId)));
     }
-    showPanel("Kho đồ", detail);
+    if (isSky()) actionButton(detail, "Tầng mây", true, this::showTiers);
+    if (snapshot.seedShop.isEmpty() && !isSky()) {
+      addText(detail, "Cửa hàng chưa có hạt giống.", 16, false);
+    }
+    showPanel("Cửa hàng", detail);
   }
 
   private void showOrders() {
@@ -458,7 +611,33 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     }
   }
 
+  private void showSocial() {
+    LinearLayout detail = vertical();
+    actionButton(detail, "Ghé vườn bạn bè", true, this::loadFriends);
+    actionButton(detail, "Bảng xếp hạng tuần", true, this::loadRanking);
+    boolean canInvite = snapshot.privacy == null || snapshot.privacy.allowFriendVisit;
+    actionButton(detail, "Mời qua Chat", canInvite, this::showInvite);
+    if (!canInvite) addText(detail, "Bật quyền ghé vườn để gửi lời mời.", 14, false);
+    actionButton(detail, "Chia sẻ lên Feed", true, this::showShare);
+    showPanel("Bạn bè & BXH", detail);
+  }
+
+  private void showSettings() {
+    LinearLayout detail = vertical();
+    CheckBox motion = checkBox(detail, "Giảm chuyển động", board.isReducedMotion());
+    motion.setOnCheckedChangeListener((view, checked) -> {
+      displaySettings.edit().putBoolean("reduceMotion", checked).apply();
+      board.setReducedMotion(checked);
+    });
+    if (snapshot != null && friendId == null && snapshot.privacy != null) {
+      actionButton(detail, "Quyền riêng tư vườn", true, this::showPrivacy);
+    }
+    if (gameId != null) actionButton(detail, "Tải lại", true, this::refresh);
+    showPanel("Cài đặt", detail);
+  }
+
   private void loadFriends() {
+    dismissDialog();
     startLoading("Đang tải bạn bè…");
     api.friends((people, error, status) -> {
       if (!finishLoading(error, status)) return;
@@ -542,13 +721,15 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   }
 
   private void loadRanking() {
+    dismissDialog();
     startLoading("Đang tải bảng xếp hạng…");
     api.leaderboard((rankings, error, status) -> {
       if (!finishLoading(error, status)) return;
+      scoreRequest++;
+      acceptWeeklyScore(rankings);
       LinearLayout detail = vertical();
       if (rankings.isEmpty()) addText(detail, "Chưa có điểm trong tuần này.", 16, false);
-      String myId = getIntent().getStringExtra(EXTRA_MY_ID);
-      if (snapshot != null && !snapshot.userId.isEmpty()) myId = snapshot.userId;
+      String myId = ownId();
       for (GardenModels.Ranking rank : rankings) {
         addText(detail, rank.rank + ". " + rank.label(myId) + " · " + rank.score + " điểm", 16, false);
       }
@@ -574,7 +755,10 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     }
     busy = false;
     message = error == null ? success : error;
-    if (status == -1 || status == 401) snapshot = null;
+    if (status == -1 || status == 401) {
+      loaded(null, error, status);
+      return false;
+    }
     render();
     return error == null;
   }
@@ -590,12 +774,18 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
       pending = null;
       snapshot = null;
       assistance = null;
+      ownUserId = null;
+      gold = weeklyScore = -1;
+      scoreRequest++;
       helpedJobs.clear();
       refresh();
       return;
     }
     actionOrigin = origin;
     actionSession = session;
+    int slotId = command.payload().optInt("slotId");
+    String action = command.payload().optString("action");
+    long beforeGold = gold;
     startLoading("Đang cập nhật khu vườn…");
     api.action(command, (data, error, status) -> {
       if (gone()) return;
@@ -610,17 +800,23 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
         if (helping) {
           helpedJobs.add(target + "/" + command.payload().optString("jobId"));
           assistance = data.assistance;
+          board.actionFeedback(slotId, action, "+1");
           busy = true;
           if (retry) refreshQuota(() -> reloadAfterHelp(command.successMessage()));
           else reloadAfterHelp(command.successMessage());
           return;
         }
         if (retry) {
+          board.actionFeedback(slotId, action, rewardLabel(action, beforeGold, data));
           refresh();
           return;
         }
         accept(data);
         message = command.successMessage();
+        render();
+        board.actionFeedback(slotId, action, rewardLabel(action, beforeGold, data));
+        if ("harvest".equals(action)) requestWeeklyScore();
+        return;
       } else {
         pending = status == 0 || status >= 500 || (status >= 200 && status < 300) ? command : null;
         message = error;
@@ -639,10 +835,24 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
               refreshError == null ? conflict : refreshError, refreshStatus));
           return;
         }
-        if (status == -1 || status == 401) snapshot = null;
+        if (status == -1 || status == 401) {
+          loaded(null, error, status);
+          return;
+        }
       }
       render();
     });
+  }
+
+  private String rewardLabel(String action, long beforeGold, GardenModels.Snapshot data) {
+    long earned = data.quantity("gold") - beforeGold;
+    if (beforeGold >= 0 && earned > 0
+        && ("harvest".equals(action) || "fulfill-order".equals(action))) {
+      return "+" + earned + " vàng";
+    }
+    if ("catch-bug".equals(action) || "collect_animal".equals(action)
+        || "collect_craft".equals(action)) return "+1";
+    return null;
   }
 
   private void reloadAfterHelp(String notice) {
@@ -677,7 +887,6 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     dialog.setOnDismissListener(closed -> {
       if (dialog == closed) {
         dialog = null;
-        clearDeadline();
       }
     });
     dialog.show();
@@ -690,12 +899,11 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   private void dismissDialog() {
     AlertDialog current = dialog;
     dialog = null;
-    clearDeadline();
     if (current != null) current.dismiss();
   }
 
   private void clearDeadline() {
-    readyText = null;
+    readyLabel = null;
     readyButton = null;
     lastSeconds = -1;
   }
@@ -731,15 +939,65 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     return button;
   }
 
+  private TextView hudStat(LinearLayout row) {
+    TextView stat = text("", 13, true);
+    stat.setGravity(Gravity.CENTER);
+    stat.setPadding(dp(3), dp(4), dp(3), dp(4));
+    stat.setBackground(surface(card, 12));
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
+    params.setMargins(dp(2), 0, dp(2), 0);
+    row.addView(stat, params);
+    return stat;
+  }
+
+  private Button menuButton(String label, Runnable handler) {
+    Button button = compactButton(label, handler);
+    button.setTextSize(12);
+    button.setMaxLines(2);
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, 1);
+    params.setMargins(dp(2), dp(4), dp(2), 0);
+    menu.addView(button, params);
+    return button;
+  }
+
+  private Button contextButton(String label, boolean enabled, Runnable handler) {
+    Button button = compactButton(label, handler);
+    button.setPadding(dp(10), dp(3), dp(10), dp(3));
+    button.setEnabled(enabled);
+    LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+    params.setMargins(0, dp(3), dp(5), 0);
+    controls.addView(button, params);
+    return button;
+  }
+
+  private Button compactButton(String label, Runnable handler) {
+    Button button = button(label, handler);
+    button.setMinWidth(0);
+    button.setMinimumWidth(0);
+    button.setMinimumHeight(dp(48));
+    button.setPadding(dp(3), dp(3), dp(3), dp(3));
+    styleAction(button);
+    return button;
+  }
+
+  private GradientDrawable surface(int color, int radius) {
+    GradientDrawable surface = new GradientDrawable();
+    surface.setColor(color);
+    surface.setCornerRadius(dp(radius));
+    return surface;
+  }
+
+  private void styleAction(Button button) {
+    int[][] states = {{-android.R.attr.state_enabled}, {}};
+    int[] colors = {dark ? 0xffa0abb6 : 0xff636c72, accent == 0 ? ink : accent};
+    button.setTextColor(new ColorStateList(states, colors));
+    button.setBackground(new RippleDrawable(
+        ColorStateList.valueOf(dark ? 0x40ffffff : 0x300d4028), surface(card, 12), null));
+  }
+
   private Button actionButton(LinearLayout parent, String label, boolean enabled, Runnable handler) {
     Button button = button(label, handler);
-    GradientDrawable surface = new GradientDrawable();
-    surface.setColor(card);
-    surface.setCornerRadius(dp(12));
-    button.setBackground(surface);
-    int[][] states = {{-android.R.attr.state_enabled}, {}};
-    int[] colors = {dark ? 0xffa0abb6 : 0xff636c72, accent};
-    button.setTextColor(new ColorStateList(states, colors));
+    styleAction(button);
     button.setPadding(dp(12), dp(8), dp(12), dp(8));
     button.setMinimumHeight(dp(48));
     button.setEnabled(enabled);
