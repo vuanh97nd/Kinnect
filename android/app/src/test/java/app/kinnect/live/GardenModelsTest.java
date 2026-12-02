@@ -1,0 +1,139 @@
+package app.kinnect.live;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.UUID;
+import org.json.JSONObject;
+import org.junit.Test;
+
+public class GardenModelsTest {
+  @Test public void parsesFarmWithOrdersAndBothStations() throws Exception {
+    GardenModels.Snapshot farm = snapshot("{"
+        + "\"gameId\":\"farm\",\"version\":7,\"revision\":8,\"serverNowMs\":1000,"
+        + "\"slots\":[{\"slotId\":1,\"job\":null},{\"slotId\":2,\"job\":{"
+        + "\"jobId\":\"plant-1\",\"cropId\":\"radish\",\"plantedAtMs\":500,"
+        + "\"readyAtMs\":60500,\"wateredAtMs\":800}}],"
+        + "\"inventory\":[{\"itemId\":\"crop:corn\",\"quantity\":2}],"
+        + "\"seedShop\":[{\"cropId\":\"corn\",\"priceGold\":4}],"
+        + "\"orders\":[{\"orderId\":\"market_radish\",\"items\":[{\"cropId\":\"radish\",\"quantity\":1}],"
+        + "\"rewardGold\":9,\"canFulfill\":true}],"
+        + "\"stations\":{\"animal\":{\"slotId\":101,\"name\":\"Chuồng gà\","
+        + "\"inputs\":[{\"itemId\":\"crop:corn\",\"quantity\":1}],\"job\":{"
+        + "\"jobId\":\"feed-1\",\"cropId\":\"hen\",\"kind\":\"animal\",\"plantedAtMs\":500,"
+        + "\"readyAtMs\":3600500,\"wateredAtMs\":null}},"
+        + "\"craft\":{\"slotId\":102,\"job\":null}}}");
+    assertEquals(8, farm.revision);
+    assertEquals(1000, farm.serverNowMs);
+    assertEquals(2, farm.slots.size());
+    assertNull(farm.slots.get(0).job);
+    assertEquals(Long.valueOf(800), farm.slots.get(1).job.wateredAtMs);
+    assertEquals(60500, farm.slots.get(1).job.readyAtMs);
+    assertEquals(2, farm.quantity("crop:corn"));
+    assertEquals(4, farm.seedShop.get(0).priceGold);
+    assertEquals("crop:radish", farm.orders.get(0).items.get(0).itemId);
+    assertTrue(farm.orders.get(0).canFulfill);
+    assertEquals(4, farm.boardSlots.size());
+    GardenModels.Slot animal = farm.boardSlots.get(2);
+    assertEquals(101, animal.id);
+    assertEquals("feed-1", animal.job.id);
+    assertTrue(farm.hasInputs(animal.inputs));
+    assertFalse(animal.isCrop());
+    assertEquals("craft", farm.boardSlots.get(3).kind);
+  }
+
+  @Test public void parsesSkyGardenWithPotsBugsAndLockedTier() throws Exception {
+    GardenModels.Snapshot sky = snapshot("{"
+        + "\"gameId\":\"sky-garden\",\"revision\":12,\"serverNowMs\":1500,"
+        + "\"tiers\":[{\"tier\":1,\"unlocked\":true},{\"tier\":2,\"costGold\":14,\"canUnlock\":true}],"
+        + "\"slots\":[{\"slotId\":1,\"tier\":1,\"pot\":{\"quality\":\"ceramic\","
+        + "\"qualityLabel\":\"Gốm\",\"effectLabel\":\"Giảm 15% thời gian lớn\"},"
+        + "\"job\":{\"jobId\":\"sky-1\",\"cropId\":\"cloudberry\",\"plantedAtMs\":1500,"
+        + "\"readyAtMs\":78000,\"wateredAtMs\":null,\"hasBug\":true}},"
+        + "{\"slotId\":2,\"tier\":1,\"pot\":{\"quality\":\"terracotta\","
+        + "\"canUpgrade\":true,\"upgradeCostGold\":7},\"job\":null}]}");
+    assertEquals(GardenModels.SKY, sky.gameId);
+    assertEquals(12, sky.revision);
+    assertEquals(1, sky.slots.get(0).tier);
+    assertEquals("Gốm", sky.slots.get(0).pot.qualityLabel);
+    assertEquals("Giảm 15% thời gian lớn", sky.slots.get(0).pot.effectLabel);
+    assertTrue(sky.slots.get(0).job.hasBug);
+    assertNull(sky.slots.get(0).job.wateredAtMs);
+    assertTrue(sky.slots.get(1).pot.canUpgrade);
+    assertEquals(7, sky.slots.get(1).pot.upgradeCostGold);
+    assertTrue(sky.cloudTiers.get(0).unlocked);
+    assertTrue(sky.cloudTiers.get(1).canUnlock);
+    assertEquals(14, sky.cloudTiers.get(1).costGold);
+  }
+
+  @Test public void parsesPhaseZeroFriendSnapshot() throws Exception {
+    GardenModels.Snapshot friend = snapshot("{\"gameId\":\"sky-garden\",\"userId\":\"friend-7\","
+        + "\"visited\":true,\"version\":3,\"serverNowMs\":42,"
+        + "\"slots\":[{\"slotId\":2,\"job\":null}]}");
+    assertEquals(3, friend.revision);
+    assertEquals("friend-7", friend.userId);
+    assertTrue(friend.visited);
+    assertTrue(friend.inventory.isEmpty());
+    assertEquals(2, friend.slots.get(0).tier);
+    assertNull(friend.slots.get(0).pot);
+  }
+
+  @Test public void countdownUsesElapsedTimeAcrossWallClockChanges() {
+    class DeviceClock {
+      long elapsed = 50_000;
+      long wall = 1_700_000_000_000L;
+    }
+    DeviceClock device = new DeviceClock();
+    GardenModels.ServerClock clock = new GardenModels.ServerClock(() -> device.elapsed);
+    clock.sync(10_000);
+    assertEquals(10_000, clock.nowMs());
+    assertEquals(5_000, clock.remainingMs(15_000));
+    device.wall -= 3_600_000;
+    device.elapsed += 2_000;
+    assertEquals(3_000, clock.remainingMs(15_000));
+    device.wall += 7_200_000;
+    clock.sync(11_000);
+    assertEquals(3_000, clock.remainingMs(15_000));
+    device.elapsed += 3_100;
+    assertEquals(0, clock.remainingMs(15_000));
+  }
+
+  @Test public void requestIdsAreUniqueVersionFourUuids() {
+    Set<String> ids = new HashSet<>();
+    for (int i = 0; i < 256; i++) {
+      String id = GardenApiClient.newRequestId();
+      assertTrue(id.matches("[A-Za-z0-9_-]{1,96}"));
+      UUID uuid = UUID.fromString(id);
+      assertEquals(4, uuid.version());
+      assertEquals(id, uuid.toString());
+      assertTrue(ids.add(id));
+    }
+  }
+
+  @Test public void gardenSourcesOmitDisallowedLabel() throws Exception {
+    Path relative = Paths.get("android/app/src/main/java/app/kinnect/live");
+    Path root = Paths.get("").toAbsolutePath();
+    while (root != null && !Files.isDirectory(root.resolve(relative))) root = root.getParent();
+    assertTrue("Run from the repository or one of its subdirectories", root != null);
+    Path sources = root.resolve(relative);
+    String forbidden = "2" + "d";
+    for (String name : new String[] {"Activity", "CanvasView", "Models", "ApiClient"}) {
+      Path file = sources.resolve("Garden" + name + ".java");
+      String source = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+      assertFalse(file.toString(), source.toLowerCase(Locale.ROOT).contains(forbidden));
+    }
+  }
+
+  private static GardenModels.Snapshot snapshot(String json) throws Exception {
+    return new GardenModels.Snapshot(new JSONObject(json));
+  }
+}
