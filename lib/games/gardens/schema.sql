@@ -1,0 +1,85 @@
+-- SQLite Phase 0. Actor foreign keys follow Kinnect account deletion.
+CREATE TABLE IF NOT EXISTS garden_profiles (
+  actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  version INTEGER NOT NULL DEFAULT 0 CHECK (version >= 0),
+  created_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (actor_id, game_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS garden_inventory (
+  actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  item_id TEXT NOT NULL,
+  quantity INTEGER NOT NULL CHECK (quantity >= 0),
+  PRIMARY KEY (actor_id, game_id, item_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS garden_slots (
+  actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  slot_id INTEGER NOT NULL CHECK (slot_id > 0),
+  job_id TEXT,
+  PRIMARY KEY (actor_id, game_id, slot_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS garden_jobs (
+  actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  job_id TEXT NOT NULL,
+  slot_id INTEGER NOT NULL CHECK (slot_id > 0),
+  crop_id TEXT NOT NULL,
+  planted_at_ms INTEGER NOT NULL,
+  ready_at_ms INTEGER NOT NULL CHECK (ready_at_ms >= planted_at_ms),
+  watered_at_ms INTEGER CHECK (watered_at_ms >= planted_at_ms),
+  harvested_at_ms INTEGER CHECK (
+    harvested_at_ms IS NULL OR (harvested_at_ms >= ready_at_ms AND watered_at_ms IS NOT NULL AND harvested_at_ms >= watered_at_ms)
+  ),
+  PRIMARY KEY (actor_id, game_id, job_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS garden_commands (
+  actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  request_id TEXT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  status INTEGER NOT NULL,
+  response_json TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  UNIQUE (actor_id, game_id, request_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS garden_ledger (
+  actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  request_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  delta INTEGER NOT NULL CHECK (delta <> 0),
+  created_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (actor_id, game_id, request_id, item_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS garden_outbox (
+  actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  version INTEGER NOT NULL,
+  event_json TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  published_at_ms INTEGER,
+  PRIMARY KEY (actor_id, game_id, version)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS garden_weekly_scores (
+  actor_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  week_start_ms INTEGER NOT NULL,
+  score INTEGER NOT NULL CHECK (score >= 0),
+  PRIMARY KEY (actor_id, game_id, week_start_ms)
+) STRICT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS garden_jobs_active_slot
+  ON garden_jobs (actor_id, game_id, slot_id) WHERE harvested_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS garden_outbox_pending
+  ON garden_outbox (created_at_ms, actor_id, game_id, version) WHERE published_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS garden_weekly_scores_rank
+  ON garden_weekly_scores (game_id, week_start_ms, score DESC, actor_id);

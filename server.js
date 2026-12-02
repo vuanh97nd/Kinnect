@@ -24,6 +24,7 @@ import { execFile } from "node:child_process";
 import { mkdirSync, createReadStream, statSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { openSocial } from "./lib/social.js";
+import { createNodeGardenRoute } from "./lib/games/gardens/node-route.js";
 import { loadMailEnv, mailConfigured, smtpConfigured, sendMail } from "./lib/mailer.js";
 import { readFile, readdir, stat, writeFile, unlink } from "node:fs/promises";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -32,7 +33,7 @@ import { randomUUID } from "node:crypto";
 import { WebSocketServer, WebSocket } from "ws";
 import { fileURLToPath } from "node:url";
 
-export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSender, emailReady, allowEmailDelivery = false, allowBrowserApp = false, storeVerifier, appleStoreVerifier, appleKeyResolver, storeEnv, liveEnv, clock, mediaCompression, internalSecret, apkDirectory = fileURLToPath(new URL("./dist/", import.meta.url)) } = {}) {
+export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSender, emailReady, allowEmailDelivery = false, allowBrowserApp = false, storeVerifier, appleStoreVerifier, appleKeyResolver, storeEnv, liveEnv, clock, gardenEnv = process.env, gardenClock, mediaCompression, internalSecret, apkDirectory = fileURLToPath(new URL("./dist/", import.meta.url)) } = {}) {
   if (dbPath !== ":memory:" && !process.env.NODE_TEST_CONTEXT) loadMailEnv(".env");
   loadMailEnv();
   loadMailEnv("oauth.env");
@@ -51,7 +52,9 @@ export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSend
   let pushNotification = () => { };
   let notifyCallMessage = () => { };
   let supabaseSyncRef = null;
+  let gardenRoute;
   const social = openSocial(dbPath, {
+    routeGardens: context => gardenRoute(context),
     onNotification: ({ userId, id }) => { notifyNotifications(userId); if (id) pushNotification(userId, id); },
     onAIStream: event => notifyAIStream(event),
     onCallMessage: ({ userIds }) => notifyCallMessage(userIds),
@@ -855,6 +858,16 @@ export function createApp({ dbPath = ":memory:", fetchImpl, authLimit, emailSend
   const send = (ws, data) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data));
   };
+  gardenRoute = createNodeGardenRoute(social.db, {
+    env: gardenEnv,
+    clock: gardenClock,
+    notify(userId, event) {
+      for (const client of wss.clients) {
+        if (client.userId !== userId || client.readyState !== WebSocket.OPEN) continue;
+        try { if (social.authenticate(client.authRequest)) send(client, event); } catch { /* Client can refetch /me. */ }
+      }
+    }
+  });
   notifyAIStream = ({ userId, ...event }) => {
     for (const client of wss.clients) if (client.userId === userId && social.authenticate(client.authRequest)) send(client, { type: 'ai-stream', ...event });
   };

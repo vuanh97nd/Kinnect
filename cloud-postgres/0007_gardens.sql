@@ -1,0 +1,128 @@
+-- Backend-only storage. Keep kinnect_gardens out of public Data API
+-- exposed schemas (including PostgREST/Supabase). The Kinnect API owns auth
+-- and authorization; no access is granted to anon or authenticated clients.
+BEGIN;
+CREATE SCHEMA IF NOT EXISTS kinnect_gardens;
+COMMENT ON SCHEMA kinnect_gardens IS 'Private Kinnect garden gameplay. Never expose via public Data API.';
+REVOKE ALL ON SCHEMA kinnect_gardens FROM PUBLIC;
+
+CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_profiles (
+  actor_id TEXT NOT NULL REFERENCES kinnect_core.users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  version BIGINT NOT NULL DEFAULT 0 CHECK (version >= 0),
+  created_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (actor_id, game_id)
+);
+
+CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_inventory (
+  actor_id TEXT NOT NULL REFERENCES kinnect_core.users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  item_id TEXT NOT NULL,
+  quantity BIGINT NOT NULL CHECK (quantity >= 0),
+  PRIMARY KEY (actor_id, game_id, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_slots (
+  actor_id TEXT NOT NULL REFERENCES kinnect_core.users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  slot_id INTEGER NOT NULL CHECK (slot_id > 0),
+  job_id TEXT,
+  PRIMARY KEY (actor_id, game_id, slot_id)
+);
+
+CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_jobs (
+  actor_id TEXT NOT NULL REFERENCES kinnect_core.users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  job_id TEXT NOT NULL,
+  slot_id INTEGER NOT NULL CHECK (slot_id > 0),
+  crop_id TEXT NOT NULL,
+  planted_at_ms BIGINT NOT NULL,
+  ready_at_ms BIGINT NOT NULL CHECK (ready_at_ms >= planted_at_ms),
+  watered_at_ms BIGINT CHECK (watered_at_ms >= planted_at_ms),
+  harvested_at_ms BIGINT CHECK (
+    harvested_at_ms IS NULL OR (harvested_at_ms >= ready_at_ms AND watered_at_ms IS NOT NULL AND harvested_at_ms >= watered_at_ms)
+  ),
+  PRIMARY KEY (actor_id, game_id, job_id)
+);
+
+CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_commands (
+  actor_id TEXT NOT NULL REFERENCES kinnect_core.users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  request_id TEXT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  status INTEGER NOT NULL,
+  response_json JSONB NOT NULL,
+  created_at_ms BIGINT NOT NULL,
+  UNIQUE (actor_id, game_id, request_id)
+);
+
+CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_ledger (
+  actor_id TEXT NOT NULL REFERENCES kinnect_core.users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  request_id TEXT NOT NULL,
+  item_id TEXT NOT NULL,
+  delta BIGINT NOT NULL CHECK (delta <> 0),
+  created_at_ms BIGINT NOT NULL,
+  PRIMARY KEY (actor_id, game_id, request_id, item_id)
+);
+
+CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_outbox (
+  actor_id TEXT NOT NULL REFERENCES kinnect_core.users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  version BIGINT NOT NULL,
+  event_json JSONB NOT NULL,
+  created_at_ms BIGINT NOT NULL,
+  published_at_ms BIGINT,
+  PRIMARY KEY (actor_id, game_id, version)
+);
+
+CREATE TABLE IF NOT EXISTS kinnect_gardens.garden_weekly_scores (
+  actor_id TEXT NOT NULL REFERENCES kinnect_core.users(id) ON DELETE CASCADE,
+  game_id TEXT NOT NULL CHECK (game_id IN ('farm', 'sky-garden')),
+  week_start_ms BIGINT NOT NULL,
+  score BIGINT NOT NULL CHECK (score >= 0),
+  PRIMARY KEY (actor_id, game_id, week_start_ms)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS garden_jobs_active_slot
+  ON kinnect_gardens.garden_jobs (actor_id, game_id, slot_id) WHERE harvested_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS garden_outbox_pending
+  ON kinnect_gardens.garden_outbox (created_at_ms, actor_id, game_id, version) WHERE published_at_ms IS NULL;
+CREATE INDEX IF NOT EXISTS garden_weekly_scores_rank
+  ON kinnect_gardens.garden_weekly_scores (game_id, week_start_ms, score DESC, actor_id);
+
+REVOKE ALL ON ALL TABLES IN SCHEMA kinnect_gardens FROM PUBLIC;
+
+DO $$
+DECLARE
+  garden_table text;
+  public_role text;
+BEGIN
+  FOREACH public_role IN ARRAY ARRAY['anon', 'authenticated', 'service_role'] LOOP
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = public_role) THEN
+      EXECUTE format('REVOKE ALL ON SCHEMA kinnect_gardens FROM %I', public_role);
+      EXECUTE format('REVOKE ALL ON ALL TABLES IN SCHEMA kinnect_gardens FROM %I', public_role);
+    END IF;
+  END LOOP;
+
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kinnect_api') THEN
+    GRANT USAGE ON SCHEMA kinnect_gardens TO kinnect_api;
+  END IF;
+  FOREACH garden_table IN ARRAY ARRAY[
+    'garden_profiles', 'garden_inventory', 'garden_slots', 'garden_jobs',
+    'garden_commands', 'garden_ledger', 'garden_outbox', 'garden_weekly_scores'
+  ] LOOP
+    EXECUTE format('ALTER TABLE kinnect_gardens.%I ENABLE ROW LEVEL SECURITY', garden_table);
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kinnect_api') THEN
+      EXECUTE format('GRANT SELECT, INSERT, UPDATE ON kinnect_gardens.%I TO kinnect_api', garden_table);
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_policies WHERE schemaname = 'kinnect_gardens'
+          AND tablename = garden_table AND policyname = 'backend_runtime'
+      ) THEN
+        EXECUTE format('CREATE POLICY backend_runtime ON kinnect_gardens.%I FOR ALL TO kinnect_api USING (true) WITH CHECK (true)', garden_table);
+      END IF;
+    END IF;
+  END LOOP;
+END $$;
+
+COMMIT;

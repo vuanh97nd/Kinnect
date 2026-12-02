@@ -1,0 +1,2 @@
+# Keep the v2.js byte budget consistent across platforms.
+public/v2.js text eol=lf
