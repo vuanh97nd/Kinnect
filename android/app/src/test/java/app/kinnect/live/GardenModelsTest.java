@@ -390,8 +390,8 @@ public class GardenModelsTest {
     assertTrue(top >= .24f * 2400f && top <= .28f * 2400f);
   }
 
-  @Test public void skyCloudSpansNinetyTwoPercentOfTheBoard() {
-    assertEquals(1080f * .92f, GardenCanvasView.skyCloudWidth(1080f), .001f);
+  @Test public void skyCloudSpansNinetySixPercentOfTheBoard() {
+    assertEquals(1080f * .96f, GardenCanvasView.skyCloudWidth(1080f), .001f);
   }
 
   @Test public void farmBedsFormTwoCenteredRowsOfThreeAt1080Pixels() {
@@ -411,18 +411,22 @@ public class GardenModelsTest {
     }
   }
 
-  @Test public void skyPotsFormOnePaddedRowOfFourAt1080Pixels() {
+  @Test public void enlargedSkyPotsFitOnePaddedRowOfFourAt1080Pixels() {
+    float density = 2.625f;
     float width = GardenCanvasView.skyCloudWidth(1080);
     float left = (1080 - width) / 2;
     float right = left + width;
-    GardenCanvasView.Grid pots = GardenCanvasView.skyPotGrid(left, right, 700, 2.625f);
+    GardenCanvasView.Grid pots = GardenCanvasView.skyPotGrid(left, right, 700, density);
     assertTrue(left < pots.left(0));
     assertTrue(pots.right(3) < right);
     assertEquals(pots.left(0) - left, right - pots.right(3), .001f);
     for (int column = 0; column < 4; column++) {
       assertEquals(700f, pots.top(column), .001f);
       assertEquals(pots.bottom(0), pots.bottom(column), .001f);
-      assertTrue(pots.right(column) > pots.left(column));
+      float cellWidth = pots.right(column) - pots.left(column);
+      float scale = GardenCanvasView.cropIllustrationScale(true, cellWidth, density);
+      assertTrue(scale > 2.0f);
+      assertTrue(92f * scale <= cellWidth);
       if (column > 0) assertTrue(pots.right(column - 1) < pots.left(column));
     }
   }
@@ -430,7 +434,7 @@ public class GardenModelsTest {
   @Test public void plantsStartOnTheSoilInPaintedAndVectorContainers() {
     assertEquals(-34f, GardenCanvasView.plantOffset(false, true), 0f);
     assertEquals(-8f, GardenCanvasView.plantOffset(false, false), 0f);
-    assertEquals(-26f, GardenCanvasView.plantOffset(true, true), 0f);
+    assertEquals(-38f, GardenCanvasView.plantOffset(true, true), 0f);
     assertEquals(-15f, GardenCanvasView.plantOffset(true, false), 0f);
   }
 
@@ -452,17 +456,16 @@ public class GardenModelsTest {
     assertEquals(0, GardenActivity.deliverableOrderCount(null, null));
   }
 
-  @Test public void trayFollowsModePendingAndSelection() throws Exception {
-    GardenModels.Snapshot farm = snapshot("{\"gameId\":\"farm\",\"revision\":1,\"serverNowMs\":1000,"
+  @Test public void trayFollowsPendingActionsAndSkySelection() throws Exception {
+    GardenModels.Snapshot sky = snapshot("{\"gameId\":\"sky-garden\",\"revision\":1,\"serverNowMs\":1000,"
         + "\"slots\":[{\"slotId\":1}]}");
-    GardenModels.Slot slot = farm.boardSlots.get(0);
+    GardenModels.Slot slot = sky.boardSlots.get(0);
     GardenApiClient.Command pending = GardenApiClient.Command.privacy(false, true, null);
-    assertTrue(GardenActivity.shouldShowTray(null, null, 0, null));
-    assertTrue(GardenActivity.shouldShowTray(GardenModels.FARM, pending, 0, null));
-    assertTrue(GardenActivity.shouldShowTray(GardenModels.FARM, null, slot.id, slot));
-    assertFalse(GardenActivity.shouldShowTray(GardenModels.FARM, null, slot.id, null));
-    assertFalse(GardenActivity.shouldShowTray(GardenModels.FARM, null, 0, slot));
-    assertFalse(GardenActivity.shouldShowTray(GardenModels.SKY, null, 0, null));
+    assertTrue(GardenActivity.shouldShowTray(pending, 0, null));
+    assertTrue(GardenActivity.shouldShowTray(null, slot.id, slot));
+    assertFalse(GardenActivity.shouldShowTray(null, slot.id, null));
+    assertFalse(GardenActivity.shouldShowTray(null, 0, slot));
+    assertFalse(GardenActivity.shouldShowTray(null, 0, null));
   }
 
   @Test public void nextCloudTierUsesFirstLockedEntryEvenWhenItIsUnaffordable() throws Exception {

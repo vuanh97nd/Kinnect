@@ -47,11 +47,11 @@ final class GardenCanvasView extends View {
   private static final int SKY_TIER_COLUMNS = 4;
   private static final int STATION_ROW_HEIGHT = 126;
   private static final int BED_ROW_HEIGHT = 132;
-  private static final int SKY_ROW_HEIGHT = 132;
+  private static final int SKY_ROW_HEIGHT = 152;
   private static final int SKY_ROW_TOP = 46;
   private static final int TIER_SPACING = 12;
-  private static final int SKY_BOTTOM_INSET = 47;
-  private static final int SKY_POT_FOOT = 14;
+  private static final int SKY_BOTTOM_INSET = 44;
+  private static final int SKY_POT_FOOT = 18;
   private static final long POP_MS = 280, PARTICLE_MS = 460, REWARD_MS = 850;
   private static final int DUST = 0, WATER = 1, STAR = 2, BUG = 3;
   private static final String EMPTY_BOARD = "Chưa có chỗ trồng";
@@ -598,7 +598,7 @@ final class GardenCanvasView extends View {
   }
 
   static float skyCloudWidth(float viewWidth) {
-    return viewWidth * 0.92f;
+    return viewWidth * 0.96f;
   }
 
   static float skyCloudBottom(float potFoot, float cloudHeight) {
@@ -612,9 +612,9 @@ final class GardenCanvasView extends View {
   }
 
   static Grid skyPotGrid(float left, float right, float top, float density) {
-    float inset = (right - left) * .085f;
+    float inset = (right - left) * .055f;
     return new Grid(left + inset, right - inset, top, SKY_ROW_HEIGHT * density,
-        Math.min(8f * density, inset), SKY_TIER_COLUMNS);
+        Math.min(4f * density, inset), SKY_TIER_COLUMNS);
   }
 
   void setContentInsets(int topPx, int bottomPx) {
@@ -713,7 +713,7 @@ final class GardenCanvasView extends View {
     }
     airshipTop = airshipTop(viewportHeight(), density, contentInsetTop);
     beanstalkTop = y - dp(32);
-    float tierWidth = Math.min(skyCloudWidth(width), dp(440));
+    float tierWidth = Math.min(skyCloudWidth(width), dp(460));
     float tierLeft = (width - tierWidth) * .5f;
     float tierRight = tierLeft + tierWidth;
     float top = y;
@@ -1149,20 +1149,20 @@ final class GardenCanvasView extends View {
   }
 
   static float cropIllustrationScale(boolean sky, float cellWidth, float density) {
-    float availableWidth = Math.max(0f, cellWidth - 10f * density);
+    float availableWidth = Math.max(0f, cellWidth - (sky ? 4f : 10f) * density);
     // Leave room for water cues and the widest squash animation.
-    return Math.min(density * (sky ? .82f : .90f), availableWidth / (sky ? 112f : 144f));
+    return Math.min(density * (sky ? 1.05f : .90f), availableWidth / (sky ? 96f : 144f));
   }
 
   private float plantOffset(Cell cell) {
     if (!sky) return plantOffset(false, bed != null);
-    if (cell.potStyle == 3 && pots[3] != null) return -30f;
+    if (cell.potStyle == 3 && pots[3] != null) return -42f;
     return plantOffset(true, pots[cell.potStyle] != null);
   }
 
   static float plantOffset(boolean sky, boolean paintedContainer) {
     // Anchor to the soil at the horizontal center of each container.
-    if (sky) return paintedContainer ? -26f : -15f;
+    if (sky) return paintedContainer ? -38f : -15f;
     return paintedContainer ? -34f : -8f;
   }
 
@@ -1175,13 +1175,13 @@ final class GardenCanvasView extends View {
     int offset = cell.slot.id * 317;
     if (cell.crop) {
       if (sky) {
-        oval(canvas, -39, 6, 39, 20, 0x273b598a);
-        oval(canvas, -28, 9, 28, 17, 0x2227416b);
+        oval(canvas, -44, 10, 44, 24, 0x273b598a);
+        oval(canvas, -33, 13, 33, 21, 0x2227416b);
         Bitmap pot = pots[cell.potStyle];
         if (pot != null) {
           // The two luxury sprites have transparent padding below the painted foot.
           float bottom = SKY_POT_FOOT + (cell.potStyle == 4 ? 6 : cell.potStyle == 3 ? 2 : 0);
-          drawSprite(canvas, pot, 0, bottom, 86, 62);
+          drawSprite(canvas, pot, 0, bottom, 92, 86);
         } else {
           int potSave = canvas.save();
           canvas.scale(1.4f, 1f);
@@ -1249,8 +1249,8 @@ final class GardenCanvasView extends View {
 
   private void drawSelectionGlow(Canvas canvas) {
     int save = canvas.save();
-    canvas.translate(0, 12);
-    canvas.scale(sky ? 48 : 58, 11);
+    canvas.translate(0, sky ? 16 : 12);
+    canvas.scale(sky ? 52 : 58, sky ? 12 : 11);
     paint.setColor(WHITE);
     paint.setShader(selectionGlow);
     canvas.drawCircle(0, 0, 1, paint);
@@ -1324,7 +1324,7 @@ final class GardenCanvasView extends View {
     int save = canvas.save();
     canvas.rotate(sway * (ripe ? 2f : 4f));
     if (ripe && cell.cropArt != null) {
-      drawSprite(canvas, cell.cropArt, 0, 5, 68, sky ? 57 : 62);
+      drawSprite(canvas, cell.cropArt, 0, 5, sky ? 76 : 68, sky ? 68 : 62);
     } else if (cell.stage == 0) {
       shoot(canvas, 0, 0, -9, -14, 12, -152, 0xff14994d);
       shoot(canvas, 0, 0, 7, -18, 14, -36, 0xff63da59);

@@ -2042,19 +2042,10 @@ public class MainActivity extends Activity {
     LinearLayout.LayoutParams gardenStripParams = new LinearLayout.LayoutParams(-1, -2);
     gardenStripParams.bottomMargin = dp(10);
 
-    View farmTile = gameQuickActionCard("house", I18n.t("Nông Trại"),
-        GameActivity.gameText("Trồng cây, nuôi gà, bếp súp", "Plant crops, feed hens, cook soup"),
-        () -> startActivity(GardenActivity.intent(this, GardenModels.FARM)), true);
-    LinearLayout.LayoutParams farmParams = new LinearLayout.LayoutParams(0, -2, 1f);
-    farmParams.rightMargin = dp(5);
-    gardenStrip.addView(farmTile, farmParams);
-
     View skyGardenTile = gameQuickActionCard("sun", I18n.t("Khu Vườn Trên Mây"),
         GameActivity.gameText("Tầng mây, chậu quý, bắt sâu", "Cloud tiers, pots, catch bugs"),
         () -> startActivity(GardenActivity.intent(this, GardenModels.SKY)), true);
-    LinearLayout.LayoutParams skyGardenParams = new LinearLayout.LayoutParams(0, -2, 1f);
-    skyGardenParams.leftMargin = dp(5);
-    gardenStrip.addView(skyGardenTile, skyGardenParams);
+    gardenStrip.addView(skyGardenTile, new LinearLayout.LayoutParams(-1, -2));
     content.addView(gardenStrip, gardenStripParams);
 
     // 3. Category filter pills: Tất cả · Cờ bàn · Vui nhóm
@@ -14666,7 +14657,7 @@ public class MainActivity extends Activity {
           bubble.addView(t);
           if (!m.optBoolean("recalled")) {
             GardenModels.VisitLink garden = GardenModels.VisitLink.fromMessage(body, server());
-            if (garden != null) {
+            if (garden != null && GardenModels.SKY.equals(garden.gameId)) {
               bubble.addView(button(I18n.t("Ghé vườn"), () ->
                   startActivity(GardenActivity.visitIntent(this, garden))));
             }

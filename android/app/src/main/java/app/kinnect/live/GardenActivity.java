@@ -67,7 +67,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   private int selectedId, ink;
   private LinearLayout tray, controls;
   private TextView status, modeTitle, goldHud, scoreHud, helpHud, selection, orderCountBadge;
-  private Button mode, closeTray;
+  private Button closeTray;
   private View shop, inventory, orders, social, settings;
   private ScrollView viewport;
   private GardenCanvasView board;
@@ -149,11 +149,8 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     bottomOverlay.addOnLayoutChangeListener(hudLayout);
     setContentView(root);
 
-    String initial = saved == null ? getIntent().getStringExtra(EXTRA_GAME_ID)
-        : saved.getString(EXTRA_GAME_ID);
     String visit = saved == null ? getIntent().getStringExtra(EXTRA_VISIT) : saved.getString(EXTRA_VISIT);
-    if (GardenModels.supports(initial)) open(initial, visit, saved == null ? null : saved.getString(EXTRA_FRIEND_NAME));
-    else render();
+    open(GardenModels.SKY, visit, saved == null ? null : saved.getString(EXTRA_FRIEND_NAME));
   }
 
   private void updateBoardInsets(LinearLayout topHud, View bottomOverlay) {
@@ -251,16 +248,6 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     settings = floatingButton("garden_icon_settings", "Cài đặt", 40, false, this::showSettings);
     stats.addView(settings, new LinearLayout.LayoutParams(dp(44), -1));
 
-    mode = compactButton("Nông Trại ⇄ Vườn Mây", BUY, () -> {
-      if (busy || pending != null) return;
-      if (gameId == null) showModes();
-      else open(isSky() ? GardenModels.FARM : GardenModels.SKY);
-    });
-    mode.setSingleLine(true);
-    mode.setAutoSizeTextTypeUniformWithConfiguration(8, 13, 1, TypedValue.COMPLEX_UNIT_SP);
-    mode.setPadding(dp(7), 0, dp(7), dp(4));
-    rightHud.addView(mode, new LinearLayout.LayoutParams(-1, dp(42)));
-
     status = text("", 13, true);
     status.setBackground(hudPlate());
     gameText(status);
@@ -333,15 +320,13 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   @Override protected void onNewIntent(Intent intent) {
     super.onNewIntent(intent);
     setIntent(intent);
-    String requested = intent.getStringExtra(EXTRA_GAME_ID);
-    if (GardenModels.supports(requested) && !busy && pending == null) {
-      open(requested, intent.getStringExtra(EXTRA_VISIT), null);
+    if (!busy && pending == null) {
+      open(GardenModels.SKY, intent.getStringExtra(EXTRA_VISIT), null);
     }
   }
 
   @Override protected void onSaveInstanceState(Bundle out) {
     super.onSaveInstanceState(out);
-    out.putString(EXTRA_GAME_ID, gameId);
     out.putString(EXTRA_VISIT, friendId);
     out.putString(EXTRA_FRIEND_NAME, friendName);
   }
@@ -466,8 +451,6 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   }
 
   private void render() {
-    mode.setEnabled(!busy && pending == null);
-    mode.setAlpha(mode.isEnabled() ? 1f : 0.45f);
     status.setClickable(canRetryLoad());
     status.setFocusable(status.isClickable());
     board.setEnabled(snapshot != null && !busy && pending == null);
@@ -508,7 +491,7 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
   }
 
   private void updateHud() {
-    modeTitle.setText(gameId == null ? "Khu vườn" : isSky() ? "Vườn Mây" : "Nông Trại");
+    modeTitle.setText("Vườn Mây");
     setHudStat(goldHud, "Vàng", gold < 0 ? "—" : Long.toString(gold));
     setHudStat(scoreHud, "Điểm tuần", weeklyScore < 0 ? "★ —" : "★ " + weeklyScore);
     setHudStat(helpHud, "Lượt giúp", assistance == null ? "—"
@@ -533,9 +516,9 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     return count;
   }
 
-  static boolean shouldShowTray(String gameId, GardenApiClient.Command pending, int selectedId,
+  static boolean shouldShowTray(GardenApiClient.Command pending, int selectedId,
       GardenModels.Slot selectedSlot) {
-    return gameId == null || pending != null || (selectedId > 0 && selectedSlot != null);
+    return pending != null || (selectedId > 0 && selectedSlot != null);
   }
 
   private void requestWeeklyScore() {
@@ -569,16 +552,10 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
     controls.removeAllViews();
     ((HorizontalScrollView) controls.getParent()).scrollTo(0, 0);
     GardenModels.Slot slot = selectedSlot();
-    boolean show = shouldShowTray(gameId, pending, selectedId, slot);
+    boolean show = shouldShowTray(pending, selectedId, slot);
     tray.setVisibility(show ? View.VISIBLE : View.GONE);
-    closeTray.setVisibility(show && gameId != null && pending == null ? View.VISIBLE : View.GONE);
+    closeTray.setVisibility(show && pending == null ? View.VISIBLE : View.GONE);
     if (!show) return;
-    if (gameId == null) {
-      selection.setText("Chọn khu vườn");
-      contextButton(GardenModels.title(GardenModels.FARM), true, () -> open(GardenModels.FARM));
-      contextButton(GardenModels.title(GardenModels.SKY), true, () -> open(GardenModels.SKY));
-      return;
-    }
     if (pending != null) {
       selection.setText("Thao tác chưa đồng bộ");
       contextButton("Thử lại", !busy, () -> send(pending));
@@ -608,15 +585,6 @@ public final class GardenActivity extends Activity implements GardenCanvasView.L
       }
     }
     return null;
-  }
-
-  private void showModes() {
-    LinearLayout detail = vertical();
-    actionButton(detail, GardenModels.title(GardenModels.FARM),
-        !GardenModels.FARM.equals(gameId) || friendId != null, () -> open(GardenModels.FARM));
-    actionButton(detail, GardenModels.title(GardenModels.SKY),
-        !GardenModels.SKY.equals(gameId) || friendId != null, () -> open(GardenModels.SKY));
-    showPanel("Đổi vườn", detail);
   }
 
   @Override public void onAirship() {
