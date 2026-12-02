@@ -50,6 +50,7 @@ struct AccountMenuView: View {
 
     @State private var activeSubScreen: AccountSubScreen? = nil
     @State private var showBookmarksSheet = false
+    @State private var showGardenGames = false
     @State private var showLogoutConfirm = false
 
     var body: some View {
@@ -128,6 +129,9 @@ struct AccountMenuView: View {
         .sheet(isPresented: $showBookmarksSheet) {
             SavedBookmarksSheet()
         }
+        .sheet(isPresented: $showGardenGames) {
+            GardenGamesView()
+        }
     }
 
     // MARK: - Subviews
@@ -202,6 +206,9 @@ struct AccountMenuView: View {
             menuRow(systemName: "bag", title: L10n.tr("Cửa hàng Kinnect")) { onOpenStore?() }
             menuDivider
             menuRow(systemName: "creditcard", title: L10n.tr("Ví Kinnect")) { onOpenWallet() }
+            menuDivider
+            menuRow(systemName: "gamecontroller", title: L10n.tr("Trò chơi")) { showGardenGames = true }
+                .accessibilityHint("Mở danh sách trò chơi")
             menuDivider
             menuRow(systemName: "bookmark", title: L10n.tr("Bài viết đã lưu")) {
                 showBookmarksSheet = true

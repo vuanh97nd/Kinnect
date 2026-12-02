@@ -142,7 +142,8 @@ final class KinnectAPIClient {
         path: String,
         body: [String: Any]? = nil,
         isIdempotent: Bool? = nil,
-        allowPrivacyAutoRetry: Bool = true
+        allowPrivacyAutoRetry: Bool = true,
+        expectedOrigin: String? = nil
     ) async throws -> [String: Any] {
         #if DEBUG
         if UIReviewFixture.isEnabled {
@@ -153,6 +154,9 @@ final class KinnectAPIClient {
         let carriesRequestId = !(bodyRequestId ?? "").isEmpty
         let safeToRetryOnFallback = isIdempotent ?? (method == "GET" || method == "HEAD" || (carriesRequestId && method != "POST"))
         let origin = snapshotOrigin()
+        if let expectedOrigin, origin != expectedOrigin {
+            throw KinnectAPIError.originUnavailable
+        }
         if origin == ServerConfig.fallbackOrigin {
             maybeProbePrimary()
         }
