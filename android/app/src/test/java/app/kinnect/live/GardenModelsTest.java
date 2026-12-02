@@ -233,6 +233,20 @@ public class GardenModelsTest {
     assertEquals(0f, GardenCanvasView.centerCropScale(1280, 720, 0, 0), 0f);
   }
 
+  @Test public void chatMessagesOpenFarmAndSkyGardenVisitLinks() {
+    String origin = ServerConfig.DEFAULT_ORIGIN;
+
+    GardenModels.VisitLink farm = GardenModels.VisitLink.fromMessage(
+        "Ghé nông trại https://app.kinnect.io.vn/games/farm?visit=u1", origin);
+    assertEquals(GardenModels.FARM, farm.gameId);
+    assertEquals("u1", farm.userId);
+
+    GardenModels.VisitLink sky = GardenModels.VisitLink.fromMessage(
+        "Ghé khu vườn /games/sky-garden?visit=u2", origin);
+    assertEquals(GardenModels.SKY, sky.gameId);
+    assertEquals("u2", sky.userId);
+  }
+
   @Test public void floatingRewardRisesQuicklyAndEasesToItsFinalHeight() {
     assertEquals(0f, GardenCanvasView.rewardRise(-.1f), 0f);
     assertEquals(0f, GardenCanvasView.rewardRise(0f), 0f);

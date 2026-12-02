@@ -2038,8 +2038,24 @@ public class MainActivity extends Activity {
     quickStrip.addView(quickMatchTile, q2);
     content.addView(quickStrip, qsp);
 
-    content.addView(button(I18n.t("Nông Trại và Khu Vườn Trên Mây"),
-        () -> startActivity(GardenActivity.intent(this, null))));
+    LinearLayout gardenStrip = row();
+    LinearLayout.LayoutParams gardenStripParams = new LinearLayout.LayoutParams(-1, -2);
+    gardenStripParams.bottomMargin = dp(10);
+
+    View farmTile = gameQuickActionCard("house", I18n.t("Nông Trại"),
+        GameActivity.gameText("Trồng cây, nuôi gà, bếp súp", "Plant crops, feed hens, cook soup"),
+        () -> startActivity(GardenActivity.intent(this, GardenModels.FARM)), true);
+    LinearLayout.LayoutParams farmParams = new LinearLayout.LayoutParams(0, -2, 1f);
+    farmParams.rightMargin = dp(5);
+    gardenStrip.addView(farmTile, farmParams);
+
+    View skyGardenTile = gameQuickActionCard("sun", I18n.t("Khu Vườn Trên Mây"),
+        GameActivity.gameText("Tầng mây, chậu quý, bắt sâu", "Cloud tiers, pots, catch bugs"),
+        () -> startActivity(GardenActivity.intent(this, GardenModels.SKY)), true);
+    LinearLayout.LayoutParams skyGardenParams = new LinearLayout.LayoutParams(0, -2, 1f);
+    skyGardenParams.leftMargin = dp(5);
+    gardenStrip.addView(skyGardenTile, skyGardenParams);
+    content.addView(gardenStrip, gardenStripParams);
 
     // 3. Category filter pills: Tất cả · Cờ bàn · Vui nhóm
     final LinearLayout filterRow = row();
@@ -2342,6 +2358,11 @@ public class MainActivity extends Activity {
   }
 
   private View gameQuickActionCard(String iconName, String title, String subtitle, Runnable action) {
+    return gameQuickActionCard(iconName, title, subtitle, action, false);
+  }
+
+  private View gameQuickActionCard(String iconName, String title, String subtitle, Runnable action,
+      boolean wrapText) {
     LinearLayout box = row();
     box.setPadding(dp(12), dp(12), dp(12), dp(12));
     GradientDrawable bg = background(CARD, 18);
@@ -2360,12 +2381,14 @@ public class MainActivity extends Activity {
     txt.setPadding(dp(10), 0, 0, 0);
     TextView t = label(title, 14, TEXT);
     t.setTypeface(ApprovedTypography.font(this, Typeface.BOLD));
-    t.setSingleLine(true);
+    if (wrapText) t.setMaxLines(2);
+    else t.setSingleLine(true);
     t.setEllipsize(android.text.TextUtils.TruncateAt.END);
     t.setPadding(0, 0, 0, 0);
     txt.addView(t);
     TextView s = label(subtitle, 11, MUTED);
-    s.setSingleLine(true);
+    if (wrapText) s.setMaxLines(3);
+    else s.setSingleLine(true);
     s.setEllipsize(android.text.TextUtils.TruncateAt.END);
     s.setPadding(0, dp(1), 0, 0);
     txt.addView(s);
