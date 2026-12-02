@@ -295,6 +295,19 @@ public class GardenModelsTest {
     assertEquals(1080f * .92f, GardenCanvasView.skyCloudWidth(1080f), .001f);
   }
 
+  @Test public void plantsStartOnTheSoilInPaintedAndVectorContainers() {
+    assertEquals(-34f, GardenCanvasView.plantOffset(false, true), 0f);
+    assertEquals(-8f, GardenCanvasView.plantOffset(false, false), 0f);
+    assertEquals(-26f, GardenCanvasView.plantOffset(true, true), 0f);
+    assertEquals(-15f, GardenCanvasView.plantOffset(true, false), 0f);
+  }
+
+  @Test public void cloudPlatformMeetsThePotFootAtDifferentSpriteSizes() {
+    assertEquals(158f, GardenCanvasView.skyCloudBottom(100f, 100f), .001f);
+    assertEquals(216f, GardenCanvasView.skyCloudBottom(100f, 200f), .001f);
+    assertEquals(246f, GardenCanvasView.skyCloudBottom(130f, 200f), .001f);
+  }
+
   @Test public void orderBadgeCountsOnlyDeliverableOrdersInOwnGarden() throws Exception {
     GardenModels.Snapshot farm = snapshot("{\"gameId\":\"farm\",\"revision\":1,\"serverNowMs\":1000,"
         + "\"slots\":[],\"orders\":["
