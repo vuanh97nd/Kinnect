@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -85,6 +86,29 @@ public class GardenModelsTest {
     assertTrue(friend.inventory.isEmpty());
     assertEquals(2, friend.slots.get(0).tier);
     assertNull(friend.slots.get(0).pot);
+  }
+
+  @Test public void rankingPrefersDisplayNameThenUsernameThenUserId() throws Exception {
+    List<GardenModels.Ranking> rankings = GardenModels.rankings(new JSONObject("{\"entries\":["
+        + "{\"rank\":1,\"score\":25,\"userId\":\"pal\",\"name\":\"Mai Anh\",\"username\":\"maianh\",\"isMe\":true},"
+        + "{\"rank\":2,\"score\":15,\"userId\":\"self\",\"name\":null,\"username\":\"tuan\"},"
+        + "{\"rank\":3,\"score\":10,\"userId\":\"legacy\"},"
+        + "{\"rank\":4,\"score\":5,\"userId\":\"blank\",\"name\":\"  \",\"username\":null}]}"));
+    assertEquals("Mai Anh", rankings.get(0).name);
+    assertEquals("Mai Anh (Bạn)", rankings.get(0).label(null));
+    assertEquals("tuan", rankings.get(1).name);
+    assertEquals("tuan (Bạn)", rankings.get(1).label("self"));
+    assertEquals("legacy", rankings.get(2).label("self"));
+    assertEquals("blank", rankings.get(3).name);
+  }
+
+  @Test public void mapsDisabledGardenResponseToMaintenanceMessage() throws Exception {
+    JSONObject disabled = new JSONObject("{\"code\":\"GARDEN_DISABLED\",\"error\":\"Flag off\"}");
+    assertEquals("Trò chơi hiện đang tạm đóng bảo trì, vui lòng quay lại sau.",
+        GardenApiClient.responseError(disabled, disabled.getString("error"), 404));
+    JSONObject missing = new JSONObject("{\"code\":\"GARDEN_FRIEND_NOT_FOUND\",\"error\":\"Missing garden\"}");
+    assertEquals("Missing garden", GardenApiClient.responseError(missing, missing.getString("error"), 404));
+    assertEquals("Missing endpoint", GardenApiClient.responseError(null, "Missing endpoint", 404));
   }
 
   @Test public void readsPrivacyQuotaAndMilestonesFromOwnSnapshot() throws Exception {
