@@ -42,7 +42,7 @@
   opacity: 0.55;
 }
 
-.garden-game :is(button, select):focus-visible {
+.garden-game :is(button, select, input):focus-visible {
   outline: 2px solid currentColor;
   outline-offset: 2px;
 }
@@ -144,8 +144,22 @@
 .garden-station {
   display: grid;
   justify-items: center;
+  align-content: start;
   width: min(46%, 14rem);
   min-width: 0;
+}
+
+.garden-station-controls {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  margin-block-start: 0.55rem;
+  padding: 0.65rem;
+  border-radius: 0.7rem;
+  background: #fff1d5;
+  color: #69422d;
+  text-align: center;
 }
 
 .garden-building {
@@ -506,6 +520,14 @@
   padding: 0.2rem;
   border-radius: 0.4rem;
   text-align: center;
+}
+
+.garden-rank-self {
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.4rem;
+  background: var(--garden-tint);
+  color: var(--garden-accent);
+  font-size: 0.85em;
 }
 
 .garden-error, .garden-notice {

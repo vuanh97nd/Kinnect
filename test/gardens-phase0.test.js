@@ -45,7 +45,7 @@ async function register(app, username) {
     username, name: username, password: 'password123', agree18: true, acceptPrivacyNotice: true
   });
   assert.equal(result.status, 200);
-  return { cookie: result.headers.get('set-cookie').split(';')[0], id: result.body.user.id };
+  return { cookie: result.headers.get('set-cookie').split(';')[0], id: result.body.user.id, name: username, username };
 }
 
 function nextGardenEvent(ws) {
@@ -146,7 +146,7 @@ for (const { gameId, flag, cropId, growMs, gold } of modes) {
     assert.equal(reminder.due_at_ms, startMs + growMs);
     assert.equal(app.db.prepare('SELECT harvested_at_ms AS now FROM garden_jobs').get().now, startMs + growMs);
     const leaderboard = (await app.request(base + '/leaderboard?scope=friends', owner.cookie)).body;
-    assert.deepEqual(leaderboard.entries, [{ rank: 1, userId: owner.id, score: 1 }]);
+    assert.deepEqual(leaderboard.entries, [{ rank: 1, userId: owner.id, name: owner.name, username: owner.username, score: 1 }]);
     assert.equal(leaderboard.weekStartMs, Date.parse('2026-11-30T00:00:00Z'));
 
     assert.equal((await action({ ...plant, requestId: 'plant-2' })).status, 200);
@@ -227,7 +227,16 @@ test('friends can visit and rank; unrelated and blocked users get no garden data
       assert.deepEqual(visit.body, { ...read.body, visited: true });
       assert.equal(Object.hasOwn(read.body, 'inventory'), false);
     }
-    assert.deepEqual((await request(base + '/leaderboard')).body.entries, allowed ? [{ rank: 1, userId: owner.id, score: 1 }] : []);
+    const rankedOwner = { rank: 1, userId: owner.id, name: owner.name, username: owner.username, score: 1 };
+    assert.deepEqual((await request(base + '/leaderboard')).body.entries, allowed ? [rankedOwner] : []);
+    if (allowed) {
+      // Keep the friendship row so both directions exercise the leaderboard's block filter.
+      for (const [actor, target] of [[owner.id, viewer.id], [viewer.id, owner.id]]) {
+        app.db.prepare('INSERT INTO blocks (actor, target) VALUES (?, ?)').run(actor, target);
+        assert.deepEqual((await request(base + '/leaderboard')).body.entries, []);
+        app.db.prepare('DELETE FROM blocks WHERE actor=? AND target=?').run(actor, target);
+      }
+    }
   }
 });
 
@@ -246,6 +255,9 @@ test('Postgres adapter pins transactions, locks profiles, uses DB UTC time and r
       if (statement.includes('SELECT s.slot_id')) rows = [{ slot_id: 1, job_id: 'postgres-plant', crop_id: 'radish',
         planted_at_ms: String(startMs), ready_at_ms: String(startMs + 60_000), watered_at_ms: null }];
       if (statement.startsWith('SELECT item_id')) rows = [{ item_id: 'seed:radish', quantity: '0' }];
+      if (statement.startsWith('SELECT u.id, u.name, u.username, s.score')) {
+        rows = [{ id: 'alice', name: 'Alice Nguyễn', username: 'alice', score: '2' }];
+      }
       if (statement === 'SELECT broken') throw Error('db error');
       return { rows };
     }
@@ -272,10 +284,13 @@ test('Postgres adapter pins transactions, locks profiles, uses DB UTC time and r
   assert.equal(queries.at(-1).sql, 'ROLLBACK');
 
   const offset = queries.length;
-  await Promise.all([engine.leaderboard('alice', 'farm'), engine.leaderboard('bob', 'sky-garden')]);
+  const [leaderboard] = await Promise.all([engine.leaderboard('alice', 'farm'), engine.leaderboard('bob', 'sky-garden')]);
+  assert.deepEqual(leaderboard.entries, [{ rank: 1, userId: 'alice', name: 'Alice Nguyễn', username: 'alice', score: 2 }]);
   assert.deepEqual(queries.slice(offset).filter(x => /^(BEGIN|COMMIT)/.test(x.sql)).map(x => x.sql.split(' ')[0]),
     ['BEGIN', 'COMMIT', 'BEGIN', 'COMMIT']);
-  assert.ok(queries.slice(offset).some(x => x.sql.includes('kinnect_core.friendships')));
+  const ranking = queries.slice(offset).find(x => x.sql.includes('kinnect_core.friendships'));
+  assert.match(ranking.sql, /JOIN kinnect_core\.users u ON u\.id=s\.actor_id/);
+  assert.match(ranking.sql, /ORDER BY s\.score DESC, u\.id COLLATE "C" LIMIT 50/);
 });
 
 test('Postgres migration declares all nine private tables and critical uniqueness constraints', () => {

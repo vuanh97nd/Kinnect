@@ -41,10 +41,10 @@ function serverTime(state, now) {
   return state.serverNowMs + Math.max(0, now - state.clock);
 }
 
-function countdown(readyAtMs, now) {
-  if (!Number.isFinite(readyAtMs)) return "Đang lớn";
+function countdown(readyAtMs, now, readyLabel = "Đã chín", waitingLabel = "Đang lớn") {
+  if (!Number.isFinite(readyAtMs)) return waitingLabel;
   const seconds = Math.max(0, Math.ceil((readyAtMs - now) / 1000));
-  if (!seconds) return "Đã chín";
+  if (!seconds) return readyLabel;
   const wholeMinutes = Math.floor(seconds / 60);
   const hours = Math.floor(wholeMinutes / 60);
   const minutes = hours ? wholeMinutes % 60 : wholeMinutes;
@@ -71,6 +71,7 @@ const privacyFields = [
   ["allowFriendHelpHarvest", "Cho phép bạn bè thu hoạch hộ"],
   ["gardenPushEnabled", "Nhận thông báo khu vườn"],
 ];
+let gardenMountCount = 0;
 const visitId = /^[A-Za-z0-9_-]{1,96}$/;
 const inaccessible = status => status === 403 || status === 404;
 const visitError = "Không thể ghé vườn này. Kiểm tra tình trạng kết bạn, chặn hoặc quyền ghé vườn.";
@@ -83,7 +84,7 @@ function helpQuota(data) {
   return { cap, remaining: Math.max(0, cap - used) };
 }
 
-function renderSocial(data, people, groups, busy) {
+function renderSocial(data, people, groups, busy, formPrefix) {
   const privacy = privacyFields.filter(([field]) => typeof data.privacy?.[field] === "boolean");
   const milestones = [["first_harvest", "Vụ thu hoạch đầu tiên"]];
   if (data.assistance?.points > 0) milestones.push(["first_help", "Lần đầu giúp bạn bè"]);
@@ -93,11 +94,11 @@ function renderSocial(data, people, groups, busy) {
   }
   const options = entries => Array.from(entries, ([id, name]) =>
     `<option value="${esc(id)}">${esc(name)}</option>`).join("");
-  const select = (label, key, entries) => `<label>${label}<select data-social="${key}"${busy ? " disabled" : ""}>
+  const select = (label, key, entries) => `<label>${label}<select id="${formPrefix}-social-${key}" name="${formPrefix}-social-${key}" data-social="${key}"${busy ? " disabled" : ""}>
     ${options(entries)}</select></label>`;
   const invitesDisabled = busy || data.privacy?.allowFriendVisit === false;
   return `${privacy.length ? `<section class="garden-panel garden-social"><h3>Quyền riêng tư vườn</h3>
-    ${privacy.map(([field, label]) => `<label><input type="checkbox" data-privacy="${field}"
+    ${privacy.map(([field, label]) => `<label><input type="checkbox" id="${formPrefix}-privacy-${field}" name="${formPrefix}-privacy-${field}" data-privacy="${field}"
       ${data.privacy[field] ? "checked" : ""}${busy ? " disabled" : ""}> ${label}</label>`).join("")}
     ${button("Lưu quyền riêng tư", "privacy", "", busy)}</section>` : ""}
     <section class="garden-panel garden-social"><h3>Mời ghé vườn qua Chat</h3>
@@ -110,14 +111,46 @@ function renderSocial(data, people, groups, busy) {
       ${button("Chia sẻ lên Feed", "share", "", busy)}</section>`;
 }
 
+function stockQuantity(data, itemId) {
+  return data.inventory?.find(item => item.itemId === itemId)?.quantity ?? 0;
+}
+
+function itemName(itemId) {
+  if (itemId.startsWith("crop:")) return cropName(itemId.slice(5));
+  if (itemId === "animal:egg") return "Trứng";
+  if (itemId === "product:vegetable_soup") return "Súp rau củ";
+  return itemId;
+}
+
+function renderSeedShop(data, busy) {
+  if (!data.seedShop?.length) return "";
+  const gold = stockQuantity(data, "gold");
+  return `<section class="garden-panel"><h3>Cửa hàng hạt giống</h3>
+    <ul class="garden-list">${data.seedShop.map(({ cropId, name, priceGold }) => `<li>
+      <div><strong>${esc(name || cropName(cropId))}</strong><p>${number(priceGold)} vàng</p></div>
+      ${button("Mua hạt", "buy_seed", cropId, busy || gold < priceGold)}</li>`).join("")}</ul></section>`;
+}
+
+function renderTierUnlock(data, busy) {
+  const tier = data.tiers?.find(item => item.tier === 2);
+  if (!tier || tier.unlocked || data.slots.some(slot => slotTier(slot) === 2)) return "";
+  return `<section class="garden-panel"><h3>Mở Tầng mây 2</h3>
+    <p>${number(tier.costGold)} vàng</p>
+    ${button("Mở tầng", "unlock_tier", tier.tier, busy || stockQuantity(data, "gold") < tier.costGold)}</section>`;
+}
+
 function inventory(data) {
   const items = data.inventory ?? [];
+  const products = items.filter(({ itemId, quantity }) =>
+    quantity > 0 && (itemId.startsWith("animal:") || itemId.startsWith("product:")));
   const list = prefix => items.filter(item => item.itemId.startsWith(prefix) && item.quantity > 0)
     .map(item => `${esc(cropName(item.itemId.slice(prefix.length)))} × ${number(item.quantity)}`).join(", ") || "Trống";
   return `<section class="garden-panel"><h3>Kho đồ</h3><dl class="garden-inventory">
     <div><dt>Hạt giống</dt><dd>${list("seed:")}</dd></div>
     <div><dt>Nông sản</dt><dd>${list("crop:")}</dd></div>
-    <div><dt>Vàng trong game</dt><dd>${number(items.find(item => item.itemId === "gold")?.quantity)}</dd></div>
+    ${products.length ? `<div><dt>Sản phẩm</dt><dd>${products.map(({ itemId, quantity }) =>
+      `${esc(itemName(itemId))} × ${number(quantity)}`).join(", ")}</dd></div>` : ""}
+    <div><dt>Vàng trong game</dt><dd>${number(stockQuantity(data, "gold"))}</dd></div>
   </dl></section>`;
 }
 
@@ -130,7 +163,7 @@ function renderOrders(orders, busy) {
     : `<p>${orders ? "Chưa có đơn hàng." : "Đơn hàng chưa mở."}</p>`}</section>`;
 }
 
-function renderSlot(slot, { sky, friend, busy, seeds, now, quota, allowFriendHelpHarvest, helped }) {
+function renderSlot(slot, { sky, friend, busy, seeds, now, quota, allowFriendHelpHarvest, helped, formPrefix }) {
   const { slotId, job, pot } = slot;
   const ready = job && countdown(job.readyAtMs, now);
   const crop = job && Object.hasOwn(crops, job.cropId) ? job.cropId : "generic";
@@ -138,7 +171,7 @@ function renderSlot(slot, { sky, friend, busy, seeds, now, quota, allowFriendHel
   let controls = "";
   if (!job && !friend && seeds.length) {
     controls = `<div class="garden-plant"><label>Hạt giống
-      <select data-seeds="${esc(slotId)}"${busy ? " disabled" : ""}>${seeds.map(seed =>
+      <select id="${formPrefix}-seed-${esc(slotId)}" name="${formPrefix}-seed-${esc(slotId)}" data-seeds="${esc(slotId)}"${busy ? " disabled" : ""}>${seeds.map(seed =>
         `<option value="${esc(seed.cropId)}">${esc(cropName(seed.cropId))} × ${number(seed.quantity)}</option>`).join("")}</select>
       </label>${button(sky ? "Trồng" : "Gieo hạt", "plant", slotId, busy)}</div>`;
   } else if (job && friend) {
@@ -178,6 +211,35 @@ function renderSlot(slot, { sky, friend, busy, seeds, now, quota, allowFriendHel
   </article>`;
 }
 
+const farmStationControls = {
+  animal: { name: "Chuồng gà", art: "barn", icon: "egg", start: "feed_animal", startLabel: "Cho gà ăn",
+    collect: "collect_animal", collectLabel: "Thu trứng" },
+  craft: { name: "Bếp nấu súp", art: "kitchen", icon: "soup", start: "start_craft", startLabel: "Nấu súp",
+    collect: "collect_craft", collectLabel: "Lấy súp" },
+};
+
+const stationCountdown = (job, now) => countdown(job?.readyAtMs, now, "Đã hoàn thành", "Đang chờ");
+
+function renderStation(kind, data, context) {
+  const controls = farmStationControls[kind];
+  const station = context.friend ? null : data.stations?.[kind];
+  const job = station?.job;
+  const inputs = station?.inputs ?? [];
+  const hasInputs = inputs.every(({ itemId, quantity }) => stockQuantity(data, itemId) >= quantity);
+  return `<div class="garden-station"><span class="garden-building garden-${controls.art}" aria-hidden="true"></span>
+    <h3 class="garden-station-label"><span class="garden-${controls.icon}" aria-hidden="true"></span>${controls.name}</h3>
+    ${station ? `<div class="garden-station-controls">
+      <p>Nguyên liệu: ${inputs.map(({ itemId, quantity }) => `${esc(itemName(itemId))} × ${number(quantity)}`).join(", ")}</p>
+      ${job ? `<p class="garden-progress"><span data-station-countdown="${kind}" role="timer">${stationCountdown(job, context.now)}</span></p>
+        ${button(controls.collectLabel, controls.collect, kind, context.busy || !(job.readyAtMs <= context.now))}`
+        : button(controls.startLabel, controls.start, kind, context.busy || !hasInputs)}
+    </div>` : ""}</div>`;
+}
+
+function slotTier(slot) {
+  return slot.tier ?? (slot.slotId >= 3 ? 2 : 1);
+}
+
 function renderBoard(state, context) {
   const { data } = state;
   const seeds = (data.inventory ?? []).filter(item => item.itemId.startsWith("seed:") && item.quantity > 0)
@@ -185,10 +247,7 @@ function renderBoard(state, context) {
   const slot = value => renderSlot(value, { ...context, seeds });
   if (!context.sky) return `<div class="garden-stage">
     <div class="garden-stations">
-      <div class="garden-station"><span class="garden-building garden-barn" aria-hidden="true"></span>
-        <span class="garden-station-label"><span class="garden-egg" aria-hidden="true"></span>Chuồng gà</span></div>
-      <div class="garden-station"><span class="garden-building garden-kitchen" aria-hidden="true"></span>
-        <span class="garden-station-label"><span class="garden-soup" aria-hidden="true"></span>Bếp nấu súp</span></div>
+      ${Object.keys(farmStationControls).map(kind => renderStation(kind, data, context)).join("")}
     </div>
     ${data.slots.length ? `<div class="garden-grid">${data.slots.map(slot).join("")}</div>`
       : '<p class="garden-empty">Khu vườn chưa có chỗ trồng.</p>'}</div>`;
@@ -197,7 +256,7 @@ function renderBoard(state, context) {
 
   const tiers = new Map();
   for (const item of data.slots) {
-    const tier = item.tier ?? item.slotId;
+    const tier = slotTier(item);
     if (!tiers.has(tier)) tiers.set(tier, []);
     tiers.get(tier).push(item);
   }
@@ -205,11 +264,12 @@ function renderBoard(state, context) {
     `<section class="garden-tier"><h3>Tầng mây ${esc(tier)}</h3><div class="garden-grid">${slots.map(slot).join("")}</div></section>`).join("")}</div></div>`;
 }
 
-function renderLeaderboard(board, people, myId) {
+function renderLeaderboard(board, myId) {
   return `<section class="garden-panel"><h3>Xếp hạng tuần · Bạn bè</h3>
     ${board?.entries?.length ? `<ol class="garden-list garden-ranks">${board.entries.map(entry =>
       `<li><span class="garden-rank">${number(entry.rank)}</span>
-        <strong>${esc(entry.userId === myId ? "Bạn" : people.get(entry.userId) ?? entry.name ?? entry.userId)}</strong>
+        <strong>${esc(entry.name || entry.username || entry.userId)}</strong>
+        ${entry.userId === myId || entry.isMe ? '<span class="garden-rank-self">Bạn</span>' : ""}
         <span>${number(entry.score)} điểm</span></li>`).join("")}</ol>`
       : `<p>${board ? "Chưa có điểm trong tuần này." : "Chưa tải được bảng xếp hạng."}</p>`}</section>`;
 }
@@ -218,6 +278,7 @@ function renderLeaderboard(board, people, myId) {
 export function mountGarden(host, gameId, options = {}) {
   if (!Object.hasOwn(games, gameId)) throw new RangeError("Unknown garden game");
   const game = games[gameId];
+  const formPrefix = `garden-${gameId}-${++gardenMountCount}`;
   const sky = gameId === "sky-garden";
   const base = `/api/games/gardens/${gameId}`;
   const lifetime = new AbortController();
@@ -256,6 +317,7 @@ export function mountGarden(host, gameId, options = {}) {
     if (signal.aborted) return;
     const selected = activeFriend ? friend : own;
     const quota = helpQuota(own?.data);
+    const controlsDisabled = busy || !!failedMutation;
     const privacyDraft = new Map(Array.from(host.querySelectorAll("[data-privacy]"))
       .filter(input => input.checked !== input.defaultChecked).map(input => [input.dataset.privacy, input.checked]));
     const socialDraft = new Map(Array.from(host.querySelectorAll("[data-social]"),
@@ -272,13 +334,15 @@ export function mountGarden(host, gameId, options = {}) {
       ${quota ? `<p class="garden-notice">Lượt trợ giúp còn lại hôm nay: ${number(quota.remaining)}/${number(quota.cap)} (UTC)</p>` : ""}
       ${activeFriend && friend?.data.allowFriendHelpHarvest ? "<p>Thu hoạch hộ sẽ đưa nông sản vào kho của chủ vườn.</p>" : ""}
       ${selected ? renderBoard(selected, {
-        sky, friend: !!activeFriend, busy: busy || !!failedMutation, now: serverTime(selected, now()), quota,
+        sky, friend: !!activeFriend, busy: controlsDisabled, now: serverTime(selected, now()), quota, formPrefix,
         allowFriendHelpHarvest: friend?.data.allowFriendHelpHarvest, helped: helped.get(activeFriend),
       })
         : (loading || busy ? '<p role="status">Đang tải khu vườn…</p>' : "")}
       ${!activeFriend && own ? `<div class="garden-panels">${inventory(own.data)}
-        ${sky ? renderLeaderboard(leaderboard, people, options.me?.id) : renderOrders(own.data.orders, busy || !!failedMutation)}
-        ${renderSocial(own.data, people, groups, busy || !!failedMutation)}
+        ${renderSeedShop(own.data, controlsDisabled)}
+        ${sky ? renderTierUnlock(own.data, controlsDisabled) : renderOrders(own.data.orders, controlsDisabled)}
+        ${renderLeaderboard(leaderboard, options.me?.id)}
+        ${renderSocial(own.data, people, groups, controlsDisabled, formPrefix)}
         <section class="garden-panel"><h3>Vườn bạn bè</h3>
           ${people.size ? `<ul class="garden-list">${Array.from(people, ([id, name]) => `<li><strong>${esc(name)}</strong>
             ${button("Ghé vườn", "visit", id, busy || !!failedMutation)}</li>`).join("")}</ul>`
@@ -301,6 +365,15 @@ export function mountGarden(host, gameId, options = {}) {
     for (const label of host.querySelectorAll("[data-countdown]")) {
       const value = countdown(slots.get(label.dataset.countdown)?.job?.readyAtMs, time);
       if (label.textContent !== value) label.textContent = value;
+    }
+    for (const label of host.querySelectorAll("[data-station-countdown]")) {
+      const job = selected.data.stations?.[label.dataset.stationCountdown]?.job;
+      const value = stationCountdown(job, time);
+      if (label.textContent !== value) label.textContent = value;
+    }
+    for (const action of host.querySelectorAll('[data-garden="collect_animal"], [data-garden="collect_craft"]')) {
+      const job = selected.data.stations?.[action.dataset.key]?.job;
+      action.disabled = busy || !!failedMutation || !(job?.readyAtMs <= time);
     }
     for (const art of host.querySelectorAll("[data-growth]")) {
       const stage = growthStage(slots.get(art.dataset.growth)?.job, time);
@@ -386,12 +459,12 @@ export function mountGarden(host, gameId, options = {}) {
     if (incoming === revision && refreshTask) return;
     revision = incoming;
     void refresh();
-    if (sky) void loadLeaderboard();
+    void loadLeaderboard();
   }
 
   function onOpen() {
     void refresh();
-    if (sky) void loadLeaderboard();
+    void loadLeaderboard();
     reconnectDelay = 1000;
   }
 
@@ -451,7 +524,7 @@ export function mountGarden(host, gameId, options = {}) {
     }
     if (!updateOwn(data)) await refresh();
     if (friendId && activeFriend === friendId) await readFriend(friendId);
-    if (sky) void loadLeaderboard();
+    void loadLeaderboard();
   }
 
   async function onClick(event) {
@@ -469,6 +542,8 @@ export function mountGarden(host, gameId, options = {}) {
     if (busy) return;
     const selected = activeFriend ? friend : own;
     const slot = selected?.data.slots.find(item => String(item.slotId) === key);
+    const stationControls = Object.hasOwn(farmStationControls, key) ? farmStationControls[key] : null;
+    const station = !activeFriend && stationControls && own?.data.stations?.[key];
     const seed = command === "plant"
       ? Array.from(host.querySelectorAll("[data-seeds]")).find(el => el.dataset.seeds === key)?.value
       : undefined;
@@ -486,7 +561,7 @@ export function mountGarden(host, gameId, options = {}) {
       } else if (command === "retry" || command === "dismiss") {
         failedMutation = null;
         if (activeFriend) await readFriend(activeFriend, !friend);
-        await Promise.all([refresh(), loadPeople(), loadGroups(), sky && loadLeaderboard()]);
+        await Promise.all([refresh(), loadPeople(), loadGroups(), loadLeaderboard()]);
       } else if (command === "visit") {
         if (visitId.test(key)) {
           activeFriend = key;
@@ -505,6 +580,16 @@ export function mountGarden(host, gameId, options = {}) {
         notice = "Đã chia sẻ thành tích lên Feed.";
       } else if (command === "fulfill-order") {
         await mutate(base + "/actions", { action: "fulfill-order", orderId: key, requestId: newId() }, "Đã giao đơn hàng.");
+      } else if (!activeFriend && command === "buy_seed") {
+        await mutate(base + "/actions", { action: command, cropId: key, quantity: 1, requestId: newId() },
+          "Đã mua hạt giống.");
+      } else if (!activeFriend && sky && command === "unlock_tier") {
+        await mutate(base + "/actions", { action: command, tier: Number(key), requestId: newId() },
+          "Đã mở Tầng mây 2.");
+      } else if (station && (command === stationControls.start || command === stationControls.collect)) {
+        const body = { action: command, slotId: station.slotId, requestId: newId() };
+        if (command === stationControls.collect) body.jobId = station.job.jobId;
+        await mutate(base + "/actions", body, "Đã cập nhật trạm.");
       } else if (slot) {
         const help = !!activeFriend && ["water_friend", "catch_bug_friend", "harvest_friend"].includes(command);
         if (activeFriend && (!help || !slot.job)) return;
@@ -563,7 +648,7 @@ export function mountGarden(host, gameId, options = {}) {
   void refresh();
   void loadPeople();
   void loadGroups();
-  if (sky) void loadLeaderboard();
+  void loadLeaderboard();
 
   function dispose() {
     if (signal.aborted) return;

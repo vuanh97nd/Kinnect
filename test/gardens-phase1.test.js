@@ -33,9 +33,9 @@ async function startApp(t, env = flags) {
 
   return {
     origin, db: social.db, request, setTime: time => { now = time; },
-    async register(username) {
+    async register(username, name = username) {
       const result = await request('/api/register', null, {
-        username, name: username, password: 'password123', agree18: true, acceptPrivacyNotice: true
+        username, name, password: 'password123', agree18: true, acceptPrivacyNotice: true
       });
       assert.equal(result.status, 200);
       return { id: result.body.user.id, cookie: result.headers.get('set-cookie').split(';')[0] };
@@ -49,6 +49,7 @@ function garden(app, owner, gameId) {
   return {
     post,
     me: async () => (await app.request(base + '/me', owner.cookie)).body,
+    leaderboard: () => app.request(base + '/leaderboard?scope=friends', owner.cookie),
     async act(action, requestId, fields = {}, expected = 200) {
       const result = await post({ action, requestId, ...fields });
       assert.equal(result.status, expected, JSON.stringify(result.body));
@@ -173,19 +174,28 @@ test('farm buys and grows three crops, runs timed stations, and pays each NPC or
 
 test('sky garden unlocks a second tier and applies pot and bug effects at server maturity', async t => {
   const app = await startApp(t);
-  const owner = await app.register('sky_mvp');
+  const owner = await app.register('sky_mvp', 'Vườn Mây');
   const sky = garden(app, owner, 'sky-garden');
   const initial = await sky.me();
   assert.deepEqual(initial.tiers.map(({ tier, unlocked }) => [tier, unlocked]), [[1, true], [2, false]]);
   assert.deepEqual(initial.slots.map(({ tier }) => tier), [1, 1]);
+  assert.deepEqual(initial.seedShop.map(({ cropId, name, priceGold }) => [cropId, name, priceGold]), [
+    ['cloudberry', 'Quả mây', 2]
+  ]);
   assert.equal(slot(initial, 1).pot.quality, 'terracotta');
   assert.equal((await sky.act('plant', 'locked-plant', { slotId: 3, cropId: 'cloudberry' }, 409)).code, 'GARDEN_SLOT_LOCKED');
   assert.equal((await sky.act('unlock_tier', 'locked-tier', { tier: 2 }, 409)).code, 'GARDEN_INSUFFICIENT_GOLD');
-  assert.equal((await sky.act('buy_seed', 'wrong-mode', { cropId: 'cloudberry' }, 400)).code, 'GARDEN_INVALID_ACTION');
+  assert.equal((await sky.act('buy_seed', 'wrong-crop', { cropId: 'radish', quantity: 1 }, 400)).code, 'GARDEN_INVALID_ACTION');
+  assert.equal((await sky.act('buy_seed', 'unfunded', { cropId: 'cloudberry', quantity: 1 }, 409)).code, 'GARDEN_INSUFFICIENT_GOLD');
 
   const first = await grow(app, sky, 'base-1', 'cloudberry');
   assert.equal(quantity(first, 'crop:cloudberry'), 1);
   await grow(app, sky, 'base-2', 'cloudberry');
+  const leaderboard = await sky.leaderboard();
+  assert.equal(leaderboard.status, 200);
+  assert.deepEqual(leaderboard.body.entries, [
+    { rank: 1, userId: owner.id, name: 'Vườn Mây', username: 'sky_mvp', score: 2 }
+  ]);
   const unlocked = await sky.act('unlock_tier', 'tier-2', { tier: 2 });
   assert.deepEqual(unlocked.slots.map(({ slotId, tier }) => [slotId, tier]), [[1, 1], [2, 1], [3, 2], [4, 2]]);
   assert.equal(unlocked.tiers[1].unlocked, true);
@@ -235,6 +245,11 @@ test('sky garden unlocks a second tier and applies pot and bug effects at server
   const harvest = await sky.act('harvest', 'silver-harvest', fullRef);
   assert.equal(quantity(harvest, 'crop:cloudberry') - quantity(full, 'crop:cloudberry'), 3);
   assert.equal(slot(harvest, 3).job, null);
+
+  const purchase = await sky.act('buy_seed', 'buy-cloudberry', { cropId: 'cloudberry', quantity: 1 });
+  assert.equal(quantity(purchase, 'gold'), quantity(harvest, 'gold') - initial.seedShop[0].priceGold);
+  assert.equal(quantity(purchase, 'seed:cloudberry'), quantity(harvest, 'seed:cloudberry') + 1);
+  assert.deepEqual(await sky.act('buy_seed', 'buy-cloudberry', { cropId: 'cloudberry', quantity: 1 }), purchase);
 });
 
 async function observeSocket(app, user) {
